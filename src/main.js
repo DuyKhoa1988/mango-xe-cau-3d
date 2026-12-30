@@ -1018,12 +1018,13 @@ function animate() {
   world.updateWorld(dt, elapsed);
 
   // Smooth Camera Rig
+  const isPortrait = window.innerWidth < window.innerHeight;
   const mode = CAMERA_MODES[cameraModeIdx].id;
   if (mode === 'overview') {
     const yaw = userYawOffset;
     const pitch = THREE.MathUtils.clamp(0.72 + userPitchOffset, 0.35, 1.25);
-    const dist = (window.innerWidth < window.innerHeight ? 24.5 : 19.5) * userZoomScale;
-    desiredLookAt.set(0.2, 0.1, 0.2);
+    const dist = (isPortrait ? 25.5 : 19.5) * userZoomScale;
+    desiredLookAt.set(0.2, 0.1, isPortrait ? 1.8 : 0.2);
     desiredCamPos.set(
       desiredLookAt.x + Math.sin(yaw) * Math.cos(pitch) * dist,
       desiredLookAt.y + Math.sin(pitch) * dist,
@@ -1032,8 +1033,12 @@ function animate() {
   } else if (mode === 'close') {
     const yaw = -vehicle.heading - Math.PI * 0.35 + userYawOffset;
     const pitch = THREE.MathUtils.clamp(0.42 + userPitchOffset, 0.2, 0.9);
-    const dist = 8.8 * userZoomScale;
-    desiredLookAt.set(vehicle.x + Math.cos(vehicle.heading) * 1.4, groundY + 1.1, vehicle.z - Math.sin(vehicle.heading) * 1.4);
+    const dist = (isPortrait ? 10.2 : 8.8) * userZoomScale;
+    desiredLookAt.set(
+      vehicle.x + Math.cos(vehicle.heading) * 1.4,
+      groundY + (isPortrait ? 0.5 : 1.1),
+      vehicle.z - Math.sin(vehicle.heading) * 1.4 + (isPortrait ? 0.9 : 0)
+    );
     desiredCamPos.set(
       desiredLookAt.x + Math.sin(yaw) * Math.cos(pitch) * dist,
       desiredLookAt.y + Math.sin(pitch) * dist,
@@ -1043,8 +1048,8 @@ function animate() {
     // 'rc' default — friendly elevated 3D view tracking the RC excavator & keeping pond/truck visible
     const yaw = 0.28 + userYawOffset;
     const pitch = THREE.MathUtils.clamp(0.64 + userPitchOffset, 0.34, 1.15);
-    const dist = (window.innerWidth < window.innerHeight ? 18.5 : 14.5) * userZoomScale;
-    desiredLookAt.set(vehicle.x * 0.45, groundY + 0.65, vehicle.z * 0.45 - 0.1);
+    const dist = (isPortrait ? 19.5 : 14.5) * userZoomScale;
+    desiredLookAt.set(vehicle.x * 0.45, groundY + 0.55, vehicle.z * 0.45 + (isPortrait ? 1.4 : -0.1));
     desiredCamPos.set(
       desiredLookAt.x + Math.sin(yaw) * Math.cos(pitch) * dist,
       desiredLookAt.y + Math.sin(pitch) * dist,
