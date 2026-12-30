@@ -193,10 +193,37 @@ export function playSparkle() {
   });
 }
 
+const HOAI_MY_CLIPS = {
+  'Giỏi quá Bé Mango ơi!': './audio/cheer_1.mp3',
+  'Tuyệt vời quá Mango!': './audio/cheer_2.mp3',
+  'Xe cẩu siêu đỉnh luôn!': './audio/cheer_3.mp3',
+  'Hoan hô Bé Mango!': './audio/cheer_4.mp3',
+};
+
+let currentVoiceAudio = null;
+
 export function speakVietnamese(text) {
-  if (!soundEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+  if (!soundEnabled || typeof window === 'undefined') {
     return;
   }
+
+  const clipUrl = HOAI_MY_CLIPS[text];
+  if (clipUrl) {
+    try {
+      if (currentVoiceAudio) {
+        currentVoiceAudio.pause();
+        currentVoiceAudio.currentTime = 0;
+      }
+      currentVoiceAudio = new Audio(clipUrl);
+      currentVoiceAudio.volume = 0.95;
+      currentVoiceAudio.play().catch(() => {});
+      return;
+    } catch {
+      // Fall through to speechSynthesis if Audio playback fails
+    }
+  }
+
+  if (!('speechSynthesis' in window)) return;
   try {
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
