@@ -96,10 +96,17 @@ const items = [];
 let heldItem = null;
 let actionAnimTimer = 0;
 let actionAnimKind = null; // 'scoop' | 'dump'
+let bucketSpinRemaining = 0;
+let bucketSpinTurnAngle = 0;
+let bucketSpinDumped = false;
+let bucketSpinStartedEmptyLow = false;
 let cheerTimeout = null;
 let hintTimeout = null;
 let lastTrackSplashTime = 0;
 let lastWaterToolSplash = 0;
+let lastSandDigSound = 0;
+let lastSandDigParticle = 0;
+let shownScoopFullHint = false;
 
 function showHint(text, duration = 2600) {
   if (!hintPill) return;
@@ -125,8 +132,8 @@ function showCheer(text) {
 function updateActionUI() {
   const hasLoad = Boolean(heldItem) || vehicle.sandFill > 0.2;
   if (vehicle.mode === 'excavator') {
-    actionIcon.textContent = hasLoad ? '🚚' : '⛏️';
-    actionLabel.textContent = hasLoad ? 'ĐỔ CÁT / ĐỒ' : 'MÚC CÁT';
+    actionIcon.textContent = '🔄';
+    actionLabel.textContent = 'XOAY GÀU';
     rightJoyLabel.textContent = 'CẦN MÚC';
     reachInLabel.textContent = 'Thu';
     reachOutLabel.textContent = 'Vươn';
@@ -297,92 +304,7 @@ function bindHoldReach(el, dir) {
 bindHoldReach(btnReachIn, -1);
 bindHoldReach(btnReachOut, 1);
 
-// Primary Action: Scoop/Grab or Dump/Drop!
-function triggerPrimaryAction() {
-  unlockAudio();
-  const toolPos = vehicle.getToolWorldPos();
-  const hasLoad = Boolean(heldItem) || vehicle.sandFill > 0.2;
-
-  if (!hasLoad) {
-    actionAnimKind = 'scoop';
-    actionAnimTimer = 0.45;
-    if (vehicle.mode === 'crane') {
-      vehicle.clawOpen = 0.08;
-      playClank(true);
-    }
-
-    // 1. Check for nearby toy item first (generous child-friendly pickup radius)
-    let bestItem = null;
-    let bestDist = vehicle.mode === 'crane' ? 1.55 : 1.45;
-    for (const it of items) {
-      if (it.state !== 'ground') continue;
-      const dHoriz = Math.hypot(it.x - toolPos.x, it.z - toolPos.z);
-      const dVert = Math.abs(it.y - toolPos.y);
-      if (dHoriz < bestDist && dVert < 2.2) {
-        bestDist = dHoriz;
-        bestItem = it;
-      }
-    }
-
-    if (bestItem) {
-      bestItem.state = 'held';
-      heldItem = bestItem;
-      const anchor = vehicle.getHoldAnchor();
-      scene.remove(bestItem.mesh);
-      anchor.add(bestItem.mesh);
-      bestItem.mesh.position.set(0, 0, 0);
-      bestItem.mesh.rotation.set(0, 0, 0);
-      playPop();
-      if (bestItem.inWater) {
-        playWaterSplash(0.8);
-        world.spawnRipple(bestItem.x, bestItem.z, 2.5);
-        world.spawnParticles(bestItem.x, SANDBOX.waterLevel + 0.1, bestItem.z, 12, [0x7dd3fc, 0xe0f2fe, 0xffffff], 2.4, 7.5, 0.9);
-      }
-      world.showTargetRing(bestItem.x, bestItem.z);
-      showHint('Đem đổ vào thùng Xe Ben nhé! 🚚');
-      updateActionUI();
-      return;
-    }
-
-    // 2. Check if dipping into the water pond!
-    if (isPointInWater(toolPos.x, toolPos.z, 0.15) && toolPos.y < SANDBOX.waterLevel + 0.85) {
-      playWaterSplash(1.1);
-      world.spawnRipple(toolPos.x, toolPos.z, 3.2);
-      world.spawnParticles(toolPos.x, SANDBOX.waterLevel + 0.08, toolPos.z, 20, [0x38bdf8, 0xbae6fd, 0xffffff], 3.2, 8.2, 1.05);
-      showHint('Tõm! Bắn nước vui quá đi! 💦');
-      if (vehicle.mode === 'excavator') {
-        vehicle.setSandFill(0.55);
-      }
-      updateActionUI();
-      return;
-    }
-
-    // 3. Otherwise dig sand in Excavator mode!
-    if (vehicle.mode === 'excavator') {
-      const sandX = THREE.MathUtils.clamp(toolPos.x, -SANDBOX.halfW + 0.7, SANDBOX.halfW - 0.7);
-      const sandZ = THREE.MathUtils.clamp(toolPos.z, -SANDBOX.halfD + 0.7, SANDBOX.halfD - 0.7);
-      world.deformSand(sandX, sandZ, 1.35, -0.22);
-      vehicle.setSandFill(1.0);
-      playScoopSand();
-      world.spawnParticles(sandX, world.getSandHeight(sandX, sandZ) + 0.25, sandZ, 16, [0xfbbf24, 0xf59e0b, 0xfde68a], 2.4, 8.0, 0.95);
-      world.showTargetRing(sandX, sandZ);
-      showHint('Đã múc đầy cát vàng! Đổ vào Xe Ben nào! 🚚');
-    } else {
-      playClank(false);
-      showHint('Đưa càng gắp lại gần đồ chơi rồi bấm GẮP nhé! 🪝');
-    }
-    updateActionUI();
-    return;
-  }
-
-  // Otherwise DUMP / RELEASE!
-  actionAnimKind = 'dump';
-  actionAnimTimer = 0.45;
-  if (vehicle.mode === 'crane') {
-    vehicle.clawOpen = 0.75;
-    playClank(false);
-  }
-
+function releaseBucketLoad(toolPos) {
   const bedPos = world.dumpTruck.getBedWorldPos();
   const nearTruck =
     world.dumpTruck.state === 'parked' &&
@@ -395,18 +317,16 @@ function triggerPrimaryAction() {
     anchor.remove(item.mesh);
 
     if (nearTruck) {
-      // Score in dump truck!
       const idx = items.indexOf(item);
       if (idx !== -1) items.splice(idx, 1);
       world.dumpTruck.addCargoVisual(item.mesh);
       handleTruckScored(bedPos);
     } else {
-      // Drop into sandbox or water pond!
       const dropX = THREE.MathUtils.clamp(toolPos.x, -SANDBOX.halfW + 0.7, SANDBOX.halfW - 0.7);
       const dropZ = THREE.MathUtils.clamp(toolPos.z, -SANDBOX.halfD + 0.7, SANDBOX.halfD - 0.7);
       item.x = dropX;
       item.z = dropZ;
-      item.y = Math.max(toolPos.y, world.getSandHeight(dropX, dropZ) + 0.6);
+      item.y = Math.max(toolPos.y, world.getSandHeight(dropX, dropZ) + 0.55);
       item.vy = -0.8;
       item.state = 'ground';
       item.mesh.scale.setScalar(1);
@@ -439,9 +359,91 @@ function triggerPrimaryAction() {
       }
     }
     vehicle.setSandFill(0);
+    shownScoopFullHint = false;
   }
 
   updateActionUI();
+}
+
+// Primary Action: Excavator rotates bucket a full 360° turn; Crane grabs/drops!
+function triggerPrimaryAction() {
+  unlockAudio();
+  const toolPos = vehicle.getToolWorldPos();
+
+  if (vehicle.mode === 'excavator') {
+    const sandY = world.getSandHeight(toolPos.x, toolPos.z);
+    const hasLoad = Boolean(heldItem) || vehicle.sandFill > 0.2;
+    bucketSpinRemaining += Math.PI * 2;
+    bucketSpinTurnAngle = 0;
+    bucketSpinDumped = false;
+    bucketSpinStartedEmptyLow = !hasLoad && toolPos.y <= sandY + 0.55;
+    playHydraulicWhir(0.9);
+    if (!hasLoad && toolPos.y > sandY + 0.55) {
+      showHint('Hạ cần múc xuống cát để múc nhé! ⬇️🏖️');
+    }
+    return;
+  }
+
+  // Crane mode: grapple claw grab/release
+  const hasLoad = Boolean(heldItem) || vehicle.sandFill > 0.2;
+  if (!hasLoad) {
+    actionAnimKind = 'scoop';
+    actionAnimTimer = 0.45;
+    vehicle.clawOpen = 0.08;
+    playClank(true);
+
+    let bestItem = null;
+    let bestDist = 1.55;
+    for (const it of items) {
+      if (it.state !== 'ground') continue;
+      const dHoriz = Math.hypot(it.x - toolPos.x, it.z - toolPos.z);
+      const dVert = Math.abs(it.y - toolPos.y);
+      if (dHoriz < bestDist && dVert < 2.2) {
+        bestDist = dHoriz;
+        bestItem = it;
+      }
+    }
+
+    if (bestItem) {
+      bestItem.state = 'held';
+      heldItem = bestItem;
+      const anchor = vehicle.getHoldAnchor();
+      scene.remove(bestItem.mesh);
+      anchor.add(bestItem.mesh);
+      bestItem.mesh.position.set(0, 0, 0);
+      bestItem.mesh.rotation.set(0, 0, 0);
+      playPop();
+      if (bestItem.inWater) {
+        playWaterSplash(0.8);
+        world.spawnRipple(bestItem.x, bestItem.z, 2.5);
+        world.spawnParticles(bestItem.x, SANDBOX.waterLevel + 0.1, bestItem.z, 12, [0x7dd3fc, 0xe0f2fe, 0xffffff], 2.4, 7.5, 0.9);
+      }
+      world.showTargetRing(bestItem.x, bestItem.z);
+      showHint('Đem thả vào thùng Xe Ben nhé! 🚚');
+      updateActionUI();
+      return;
+    }
+
+    if (isPointInWater(toolPos.x, toolPos.z, 0.15) && toolPos.y < SANDBOX.waterLevel + 0.85) {
+      playWaterSplash(1.1);
+      world.spawnRipple(toolPos.x, toolPos.z, 3.2);
+      world.spawnParticles(toolPos.x, SANDBOX.waterLevel + 0.08, toolPos.z, 20, [0x38bdf8, 0xbae6fd, 0xffffff], 3.2, 8.2, 1.05);
+      showHint('Tõm! Bắn nước vui quá đi! 💦');
+      updateActionUI();
+      return;
+    }
+
+    playClank(false);
+    showHint('Đưa càng gắp lại gần đồ chơi rồi bấm GẮP nhé! 🪝');
+    updateActionUI();
+    return;
+  }
+
+  actionAnimKind = 'dump';
+  actionAnimTimer = 0.45;
+  vehicle.clawOpen = 0.75;
+  playClank(false);
+  releaseBucketLoad(toolPos);
 }
 
 function handleTruckScored(bedPos) {
@@ -474,9 +476,11 @@ function handleTruckScored(bedPos) {
 function setMode(nextMode) {
   unlockAudio();
   if (vehicle.mode === nextMode) return;
-  // Safely drop held item if switching mid-hold
-  if (heldItem) {
-    triggerPrimaryAction();
+  bucketSpinRemaining = 0;
+  bucketSpinTurnAngle = 0;
+  bucketSpinDumped = false;
+  if (heldItem || vehicle.sandFill > 0.2) {
+    releaseBucketLoad(vehicle.getToolWorldPos());
   }
   vehicle.setMode(nextMode);
   btnModeExcavator.classList.toggle('is-active', nextMode === 'excavator');
@@ -484,7 +488,7 @@ function setMode(nextMode) {
   playSparkle();
   showHint(
     nextMode === 'excavator'
-      ? 'Đã đổi sang Xe Múc cát! 🚜'
+      ? 'Hạ gàu xuống cát để múc, bấm 🔄 XOAY GÀU để quay 1 vòng!'
       : 'Đã đổi sang Xe Cẩu gắp đồ! 🏗️'
   );
   updateActionUI();
@@ -816,13 +820,27 @@ function animate() {
       vehicle.stickAngle = THREE.MathUtils.clamp(vehicle.stickAngle - reach * 1.1 * dt, -1.95, -0.35);
       playHydraulicWhir(reach);
     }
-    // Keep bucket smoothly curled during scoop/dump action
-    let targetBucket = heldItem || vehicle.sandFill > 0.2 ? 0.55 : -0.15;
-    if (actionAnimTimer > 0) {
-      actionAnimTimer = Math.max(0, actionAnimTimer - dt);
-      targetBucket = actionAnimKind === 'scoop' ? 0.92 : -1.05;
+    // Smooth full 360° bucket spin when pressing XOAY GÀU
+    if (bucketSpinRemaining > 0) {
+      const spinStep = Math.min(bucketSpinRemaining, 7.2 * dt);
+      vehicle.bucketAngle += spinStep;
+      bucketSpinTurnAngle += spinStep;
+      bucketSpinRemaining -= spinStep;
+      if (bucketSpinRemaining <= 0.0001) {
+        bucketSpinRemaining = 0;
+        bucketSpinTurnAngle = 0;
+        bucketSpinDumped = false;
+        bucketSpinStartedEmptyLow = false;
+        // Wrap angle back neatly into [-PI, PI]
+        vehicle.bucketAngle = Math.atan2(
+          Math.sin(vehicle.bucketAngle),
+          Math.cos(vehicle.bucketAngle)
+        );
+      }
+    } else {
+      const targetBucket = heldItem || vehicle.sandFill > 0.2 ? 0.55 : -0.15;
+      vehicle.bucketAngle = THREE.MathUtils.lerp(vehicle.bucketAngle, targetBucket, dt * 7.5);
     }
-    vehicle.bucketAngle = THREE.MathUtils.lerp(vehicle.bucketAngle, targetBucket, dt * 8.5);
   } else {
     if (Math.abs(armY) > 0.05) {
       vehicle.craneBoomAngle = THREE.MathUtils.clamp(vehicle.craneBoomAngle + armY * 0.95 * dt, 0.35, 1.28);
@@ -858,16 +876,106 @@ function animate() {
   const groundY = Math.max(SANDBOX.waterLevel - 0.18, world.getSandHeight(vehicle.x, vehicle.z));
   vehicle.applyTransforms(elapsed, groundY);
 
-  // Automatic splash when dipping bucket/claw into the water pond!
   const toolPos = vehicle.getToolWorldPos();
+  const toolSandY = world.getSandHeight(toolPos.x, toolPos.z);
+  const toolInWater = isPointInWater(toolPos.x, toolPos.z);
+
+  // Automatic splash when dipping bucket/claw into the water pond!
   if (
-    isPointInWater(toolPos.x, toolPos.z) &&
+    toolInWater &&
     toolPos.y < SANDBOX.waterLevel + 0.18 &&
     elapsed - lastWaterToolSplash > 0.38
   ) {
     lastWaterToolSplash = elapsed;
     world.spawnRipple(toolPos.x, toolPos.z, 2.3);
     world.spawnParticles(toolPos.x, SANDBOX.waterLevel + 0.08, toolPos.z, 8, [0x38bdf8, 0xffffff], 2.0, 7.2, 0.85);
+  }
+
+  // Excavator physical sand scooping & gravity dump during 360° bucket spin
+  if (vehicle.mode === 'excavator') {
+    const insideSandbox =
+      Math.abs(toolPos.x) < SANDBOX.halfW - 0.45 &&
+      Math.abs(toolPos.z) < SANDBOX.halfD - 0.45;
+    const isBucketLowInSand = insideSandbox && !toolInWater && toolPos.y <= toolSandY + 0.36;
+    const isSpinningInverted =
+      bucketSpinRemaining > 0 &&
+      bucketSpinTurnAngle >= Math.PI * 0.72 &&
+      bucketSpinTurnAngle <= Math.PI * 1.48;
+
+    // 1. Physically dump sand/toy when spinning upside-down above sand or over dump truck
+    if (
+      isSpinningInverted &&
+      !bucketSpinDumped &&
+      !bucketSpinStartedEmptyLow &&
+      (Boolean(heldItem) || vehicle.sandFill > 0.2)
+    ) {
+      const bedPos = world.dumpTruck.getBedWorldPos();
+      const nearTruck =
+        world.dumpTruck.state === 'parked' &&
+        Math.hypot(toolPos.x - bedPos.x, toolPos.z - bedPos.z) < 2.95;
+      if (nearTruck || toolPos.y > toolSandY + 0.48) {
+        releaseBucketLoad(toolPos);
+        bucketSpinDumped = true;
+      }
+    }
+
+    // 2. Physically dig sand & scoop up toys whenever the bucket is lowered into the sand!
+    if (isBucketLowInSand && !(isSpinningInverted && !bucketSpinStartedEmptyLow)) {
+      const digRate = bucketSpinRemaining > 0 ? 0.55 : 0.32;
+      world.deformSand(toolPos.x, toolPos.z, 1.15, -digRate * dt);
+
+      if (vehicle.sandFill < 1.0) {
+        const prevFill = vehicle.sandFill;
+        vehicle.setSandFill(prevFill + (bucketSpinRemaining > 0 ? 2.2 : 1.45) * dt);
+        if (prevFill <= 0.2 && vehicle.sandFill > 0.2) {
+          updateActionUI();
+        }
+        if (!shownScoopFullHint && vehicle.sandFill >= 0.85) {
+          shownScoopFullHint = true;
+          showHint('Đã múc đầy cát! Nâng cần lên & đưa qua Xe Ben rồi bấm 🔄 XOAY GÀU nhé! 🚚');
+        }
+      }
+
+      if (elapsed - lastSandDigSound > 0.34) {
+        lastSandDigSound = elapsed;
+        playScoopSand();
+      }
+      if (elapsed - lastSandDigParticle > 0.08) {
+        lastSandDigParticle = elapsed;
+        world.spawnParticles(
+          toolPos.x,
+          Math.max(toolSandY, toolPos.y) + 0.14,
+          toolPos.z,
+          5,
+          [0xfbbf24, 0xf59e0b, 0xfde68a],
+          2.0,
+          7.6,
+          0.82
+        );
+      }
+
+      // Scoop up any nearby toy item automatically when bucket sweeps through it!
+      if (!heldItem) {
+        for (const it of items) {
+          if (it.state !== 'ground') continue;
+          const dHoriz = Math.hypot(it.x - toolPos.x, it.z - toolPos.z);
+          const dVert = Math.abs(it.y - toolPos.y);
+          if (dHoriz < 1.25 && dVert < 1.3) {
+            it.state = 'held';
+            heldItem = it;
+            const anchor = vehicle.getHoldAnchor();
+            scene.remove(it.mesh);
+            anchor.add(it.mesh);
+            it.mesh.position.set(0, 0, 0);
+            it.mesh.rotation.set(0, 0, 0);
+            playPop();
+            showHint('Đã múc được đồ chơi! Đưa qua Xe Ben rồi bấm 🔄 XOAY GÀU nhé! 🚚');
+            updateActionUI();
+            break;
+          }
+        }
+      }
+    }
   }
 
   // Update toys gravity, sand resting, and water floating physics (duckies bob!)
