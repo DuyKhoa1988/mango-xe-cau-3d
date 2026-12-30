@@ -1,0 +1,25 @@
+{
+  "name": "Xe Cẩu Bãi Cát 3D — Bé Mango",
+  "short_name": "Xe Cẩu Mango 3D",
+  "description": "Game điều khiển xe múc & xe cẩu 3D trong bãi cát có bãi nước dành cho bé Mango.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#8cd5ff",
+  "theme_color": "#fbbf24",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
