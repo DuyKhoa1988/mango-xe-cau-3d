@@ -1,0 +1,884 @@
+import * as THREE from 'three';
+import {
+  unlockAudio,
+  toggleSound,
+  updateEngineSound,
+  playHydraulicWhir,
+  playHonk,
+  playScoopSand,
+  playDumpSand,
+  playWaterSplash,
+  playClank,
+  playPop,
+  playScoreNote,
+  playFanfare,
+  playSparkle,
+  speakVietnamese,
+} from './audio.js';
+import {
+  SANDBOX,
+  ITEM_TYPES,
+  createSandboxWorld,
+  createItemMesh,
+  isPointInWater,
+} from './scene.js';
+import { createRCVehicle } from './vehicles.js';
+
+const CHEER_LINES = [
+  'Giỏi quá Bé Mango ơi!',
+  'Tuyệt vời quá Mango!',
+  'Xe cẩu siêu đỉnh luôn!',
+  'Hoan hô Bé Mango!',
+];
+
+const CAMERA_MODES = [
+  { id: 'rc', label: 'RC' },
+  { id: 'overview', label: 'Toàn cảnh' },
+  { id: 'close', label: 'Cận' },
+];
+
+// DOM elements
+const canvas = document.getElementById('game-canvas');
+const btnModeExcavator = document.getElementById('btn-mode-excavator');
+const btnModeCrane = document.getElementById('btn-mode-crane');
+const btnCamera = document.getElementById('btn-camera');
+const cameraLabel = document.getElementById('camera-label');
+const btnSound = document.getElementById('btn-sound');
+const soundIcon = document.getElementById('sound-icon');
+const truckLoadText = document.getElementById('truck-load-text');
+const cheerBanner = document.getElementById('cheer-banner');
+const cheerText = document.getElementById('cheer-text');
+const hintPill = document.getElementById('hint-pill');
+
+const btnAction = document.getElementById('btn-action');
+const actionIcon = document.getElementById('action-icon');
+const actionLabel = document.getElementById('action-label');
+const btnHonk = document.getElementById('btn-honk');
+const btnSpawn = document.getElementById('btn-spawn');
+const btnResetSand = document.getElementById('btn-reset-sand');
+const btnReachIn = document.getElementById('btn-reach-in');
+const btnReachOut = document.getElementById('btn-reach-out');
+const reachInLabel = document.getElementById('reach-in-label');
+const reachOutLabel = document.getElementById('reach-out-label');
+const rightJoyLabel = document.getElementById('right-joy-label');
+
+// Three.js Renderer & Scene
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  powerPreference: 'high-performance',
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.06;
+
+const scene = new THREE.Scene();
+
+const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.2, 120);
+camera.position.set(0, 12.5, 16.5);
+
+const world = createSandboxWorld(scene);
+const vehicle = createRCVehicle(scene);
+
+// Camera orbit state
+let cameraModeIdx = 0;
+let userYawOffset = 0;
+let userPitchOffset = 0;
+const camTarget = new THREE.Vector3();
+const desiredCamPos = new THREE.Vector3();
+const desiredLookAt = new THREE.Vector3();
+
+// Toy items list
+const items = [];
+let heldItem = null;
+let actionAnimTimer = 0;
+let actionAnimKind = null; // 'scoop' | 'dump'
+let cheerTimeout = null;
+let hintTimeout = null;
+let lastTrackSplashTime = 0;
+let lastWaterToolSplash = 0;
+
+function showHint(text, duration = 2600) {
+  if (!hintPill) return;
+  hintPill.textContent = text;
+  hintPill.style.opacity = '1';
+  if (hintTimeout) clearTimeout(hintTimeout);
+  hintTimeout = setTimeout(() => {
+    hintPill.style.opacity = '0';
+  }, duration);
+}
+
+function showCheer(text) {
+  const msg = text || CHEER_LINES[Math.floor(Math.random() * CHEER_LINES.length)];
+  cheerText.textContent = msg;
+  cheerBanner.hidden = false;
+  speakVietnamese(msg);
+  if (cheerTimeout) clearTimeout(cheerTimeout);
+  cheerTimeout = setTimeout(() => {
+    cheerBanner.hidden = true;
+  }, 3000);
+}
+
+function updateActionUI() {
+  const hasLoad = Boolean(heldItem) || vehicle.sandFill > 0.2;
+  if (vehicle.mode === 'excavator') {
+    actionIcon.textContent = hasLoad ? '🚚' : '⛏️';
+    actionLabel.textContent = hasLoad ? 'ĐỔ CÁT / ĐỒ' : 'MÚC CÁT';
+    rightJoyLabel.textContent = 'CẦN MÚC';
+    reachInLabel.textContent = 'Thu';
+    reachOutLabel.textContent = 'Vươn';
+  } else {
+    actionIcon.textContent = hasLoad ? '📦' : '🪝';
+    actionLabel.textContent = hasLoad ? 'THẢ XUỐNG' : 'GẮP ĐỒ';
+    rightJoyLabel.textContent = 'CẦN CẨU';
+    reachInLabel.textContent = 'Kéo lên';
+    reachOutLabel.textContent = 'Thả dây';
+  }
+  btnAction.classList.toggle('is-holding', hasLoad);
+}
+
+function updateTruckHUD() {
+  truckLoadText.textContent = `${world.dumpTruck.loadCount}/${world.dumpTruck.maxLoad}`;
+}
+
+function spawnItems(count = 10, dropFromSky = false) {
+  for (let i = 0; i < count; i++) {
+    // Make sure duckies often spawn near/in the pond for fun!
+    const type =
+      i < 2
+        ? 'duck'
+        : ITEM_TYPES[Math.floor(Math.random() * ITEM_TYPES.length)];
+
+    let x = 0;
+    let z = 0;
+    if (type === 'duck' && Math.random() < 0.72) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.random() * 0.65;
+      x = SANDBOX.waterCenterX + Math.cos(a) * SANDBOX.waterRx * r;
+      z = SANDBOX.waterCenterZ + Math.sin(a) * SANDBOX.waterRz * r;
+    } else {
+      for (let attempt = 0; attempt < 20; attempt++) {
+        x = (Math.random() - 0.5) * (SANDBOX.width - 3.0);
+        z = (Math.random() - 0.5) * (SANDBOX.depth - 3.0);
+        const nearTruck = Math.hypot(x - world.dumpTruck.homeX, z - world.dumpTruck.homeZ) < 2.9;
+        const nearVehicle = Math.hypot(x - vehicle.x, z - vehicle.z) < 2.2;
+        if (!nearTruck && !nearVehicle) break;
+      }
+    }
+
+    const mesh = createItemMesh(type);
+    const groundY = Math.max(world.getSandHeight(x, z), type === 'duck' ? SANDBOX.waterLevel : -99);
+    const y = dropFromSky ? groundY + 3.8 + Math.random() * 2.2 : groundY;
+    mesh.position.set(x, y, z);
+    mesh.rotation.y = Math.random() * Math.PI * 2;
+    scene.add(mesh);
+
+    items.push({
+      type,
+      mesh,
+      x,
+      y,
+      z,
+      vy: dropFromSky ? -1.5 : 0,
+      inWater: isPointInWater(x, z),
+      bobOffset: Math.random() * Math.PI * 2,
+      state: 'ground', // 'ground' | 'held'
+    });
+  }
+}
+
+// Initial cheerful sandbox toys!
+spawnItems(12, false);
+
+// Input state (Dual RC Joysticks + Reach Buttons + Keyboard)
+const input = {
+  driveX: 0, // left/right steering
+  driveY: 0, // forward/back drive (-1..1, +1 forward)
+  armX: 0,   // turret rotate
+  armY: 0,   // boom lift/lower
+  reach: 0,  // -1 retract/raise cable, +1 extend/lower cable
+};
+
+const keys = new Set();
+
+function setupJoystick(baseEl, knobEl, onChange) {
+  let activePointerId = null;
+  let rect = null;
+  let maxRadius = 40;
+
+  function applyStick(clientX, clientY) {
+    if (!rect) rect = baseEl.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxRadius) {
+      dx = (dx / dist) * maxRadius;
+      dy = (dy / dist) * maxRadius;
+    }
+    knobEl.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+    onChange(dx / maxRadius, -dy / maxRadius);
+  }
+
+  function resetStick() {
+    activePointerId = null;
+    knobEl.style.transform = 'translate(0px, 0px)';
+    onChange(0, 0);
+  }
+
+  baseEl.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    unlockAudio();
+    if (activePointerId !== null) return;
+    activePointerId = e.pointerId;
+    rect = baseEl.getBoundingClientRect();
+    maxRadius = Math.max(26, rect.width * 0.34);
+    baseEl.setPointerCapture(e.pointerId);
+    applyStick(e.clientX, e.clientY);
+  });
+
+  baseEl.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== activePointerId) return;
+    e.preventDefault();
+    applyStick(e.clientX, e.clientY);
+  });
+
+  baseEl.addEventListener('pointerup', (e) => {
+    if (e.pointerId !== activePointerId) return;
+    e.preventDefault();
+    resetStick();
+  });
+
+  baseEl.addEventListener('pointercancel', (e) => {
+    if (e.pointerId !== activePointerId) return;
+    resetStick();
+  });
+}
+
+setupJoystick(
+  document.getElementById('joy-drive'),
+  document.getElementById('joy-drive-knob'),
+  (x, y) => {
+    input.driveX = x;
+    input.driveY = y;
+  }
+);
+
+setupJoystick(
+  document.getElementById('joy-arm'),
+  document.getElementById('joy-arm-knob'),
+  (x, y) => {
+    input.armX = x;
+    input.armY = y;
+  }
+);
+
+function bindHoldReach(el, dir) {
+  const start = (e) => {
+    e.preventDefault();
+    unlockAudio();
+    input.reach = dir;
+    el.classList.add('is-pressed');
+  };
+  const end = () => {
+    if (input.reach === dir) input.reach = 0;
+    el.classList.remove('is-pressed');
+  };
+  el.addEventListener('pointerdown', start);
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('pointerleave', end);
+}
+
+bindHoldReach(btnReachIn, -1);
+bindHoldReach(btnReachOut, 1);
+
+// Primary Action: Scoop/Grab or Dump/Drop!
+function triggerPrimaryAction() {
+  unlockAudio();
+  const toolPos = vehicle.getToolWorldPos();
+  const hasLoad = Boolean(heldItem) || vehicle.sandFill > 0.2;
+
+  if (!hasLoad) {
+    actionAnimKind = 'scoop';
+    actionAnimTimer = 0.45;
+    if (vehicle.mode === 'crane') {
+      vehicle.clawOpen = 0.08;
+      playClank(true);
+    }
+
+    // 1. Check for nearby toy item first (generous child-friendly pickup radius)
+    let bestItem = null;
+    let bestDist = vehicle.mode === 'crane' ? 1.55 : 1.45;
+    for (const it of items) {
+      if (it.state !== 'ground') continue;
+      const dHoriz = Math.hypot(it.x - toolPos.x, it.z - toolPos.z);
+      const dVert = Math.abs(it.y - toolPos.y);
+      if (dHoriz < bestDist && dVert < 2.2) {
+        bestDist = dHoriz;
+        bestItem = it;
+      }
+    }
+
+    if (bestItem) {
+      bestItem.state = 'held';
+      heldItem = bestItem;
+      const anchor = vehicle.getHoldAnchor();
+      scene.remove(bestItem.mesh);
+      anchor.add(bestItem.mesh);
+      bestItem.mesh.position.set(0, 0, 0);
+      bestItem.mesh.rotation.set(0, 0, 0);
+      playPop();
+      if (bestItem.inWater) {
+        playWaterSplash(0.8);
+        world.spawnRipple(bestItem.x, bestItem.z, 2.5);
+        world.spawnParticles(bestItem.x, SANDBOX.waterLevel + 0.1, bestItem.z, 12, [0x7dd3fc, 0xe0f2fe, 0xffffff], 2.4, 7.5, 0.9);
+      }
+      world.showTargetRing(bestItem.x, bestItem.z);
+      showHint('Đem đổ vào thùng Xe Ben nhé! 🚚');
+      updateActionUI();
+      return;
+    }
+
+    // 2. Check if dipping into the water pond!
+    if (isPointInWater(toolPos.x, toolPos.z, 0.15) && toolPos.y < SANDBOX.waterLevel + 0.85) {
+      playWaterSplash(1.1);
+      world.spawnRipple(toolPos.x, toolPos.z, 3.2);
+      world.spawnParticles(toolPos.x, SANDBOX.waterLevel + 0.08, toolPos.z, 20, [0x38bdf8, 0xbae6fd, 0xffffff], 3.2, 8.2, 1.05);
+      showHint('Tõm! Bắn nước vui quá đi! 💦');
+      if (vehicle.mode === 'excavator') {
+        vehicle.setSandFill(0.55);
+      }
+      updateActionUI();
+      return;
+    }
+
+    // 3. Otherwise dig sand in Excavator mode!
+    if (vehicle.mode === 'excavator') {
+      const sandX = THREE.MathUtils.clamp(toolPos.x, -SANDBOX.halfW + 0.7, SANDBOX.halfW - 0.7);
+      const sandZ = THREE.MathUtils.clamp(toolPos.z, -SANDBOX.halfD + 0.7, SANDBOX.halfD - 0.7);
+      world.deformSand(sandX, sandZ, 1.35, -0.22);
+      vehicle.setSandFill(1.0);
+      playScoopSand();
+      world.spawnParticles(sandX, world.getSandHeight(sandX, sandZ) + 0.25, sandZ, 16, [0xfbbf24, 0xf59e0b, 0xfde68a], 2.4, 8.0, 0.95);
+      world.showTargetRing(sandX, sandZ);
+      showHint('Đã múc đầy cát vàng! Đổ vào Xe Ben nào! 🚚');
+    } else {
+      playClank(false);
+      showHint('Đưa càng gắp lại gần đồ chơi rồi bấm GẮP nhé! 🪝');
+    }
+    updateActionUI();
+    return;
+  }
+
+  // Otherwise DUMP / RELEASE!
+  actionAnimKind = 'dump';
+  actionAnimTimer = 0.45;
+  if (vehicle.mode === 'crane') {
+    vehicle.clawOpen = 0.75;
+    playClank(false);
+  }
+
+  const bedPos = world.dumpTruck.getBedWorldPos();
+  const nearTruck =
+    world.dumpTruck.state === 'parked' &&
+    Math.hypot(toolPos.x - bedPos.x, toolPos.z - bedPos.z) < 2.95;
+
+  if (heldItem) {
+    const item = heldItem;
+    heldItem = null;
+    const anchor = vehicle.getHoldAnchor();
+    anchor.remove(item.mesh);
+
+    if (nearTruck) {
+      // Score in dump truck!
+      const idx = items.indexOf(item);
+      if (idx !== -1) items.splice(idx, 1);
+      world.dumpTruck.addCargoVisual(item.mesh);
+      handleTruckScored(bedPos);
+    } else {
+      // Drop into sandbox or water pond!
+      const dropX = THREE.MathUtils.clamp(toolPos.x, -SANDBOX.halfW + 0.7, SANDBOX.halfW - 0.7);
+      const dropZ = THREE.MathUtils.clamp(toolPos.z, -SANDBOX.halfD + 0.7, SANDBOX.halfD - 0.7);
+      item.x = dropX;
+      item.z = dropZ;
+      item.y = Math.max(toolPos.y, world.getSandHeight(dropX, dropZ) + 0.6);
+      item.vy = -0.8;
+      item.state = 'ground';
+      item.mesh.scale.setScalar(1);
+      item.mesh.position.set(item.x, item.y, item.z);
+      scene.add(item.mesh);
+      playDumpSand();
+      if (isPointInWater(dropX, dropZ)) {
+        playWaterSplash(1.0);
+        world.spawnRipple(dropX, dropZ, 2.8);
+        world.spawnParticles(dropX, SANDBOX.waterLevel + 0.1, dropZ, 16, [0x38bdf8, 0xbae6fd, 0xffffff], 2.9, 8.2, 1.0);
+      }
+    }
+  }
+
+  if (vehicle.sandFill > 0.2) {
+    if (nearTruck) {
+      world.dumpTruck.setSandLevel((world.dumpTruck.loadCount + 1) / world.dumpTruck.maxLoad);
+      handleTruckScored(bedPos);
+    } else {
+      const dropX = THREE.MathUtils.clamp(toolPos.x, -SANDBOX.halfW + 0.8, SANDBOX.halfW - 0.8);
+      const dropZ = THREE.MathUtils.clamp(toolPos.z, -SANDBOX.halfD + 0.8, SANDBOX.halfD - 0.8);
+      if (isPointInWater(dropX, dropZ)) {
+        playWaterSplash(0.95);
+        world.spawnRipple(dropX, dropZ, 2.6);
+        world.spawnParticles(dropX, SANDBOX.waterLevel + 0.08, dropZ, 16, [0x38bdf8, 0xfde68a, 0xffffff], 2.8, 8.0, 0.95);
+      } else {
+        world.deformSand(dropX, dropZ, 1.35, 0.24);
+        playDumpSand();
+        world.spawnParticles(dropX, world.getSandHeight(dropX, dropZ) + 0.2, dropZ, 18, [0xfbbf24, 0xfde68a, 0xd97706], 2.5, 8.0, 1.0);
+      }
+    }
+    vehicle.setSandFill(0);
+  }
+
+  updateActionUI();
+}
+
+function handleTruckScored(bedPos) {
+  world.dumpTruck.loadCount += 1;
+  world.dumpTruck.setSandLevel(world.dumpTruck.loadCount / world.dumpTruck.maxLoad);
+  updateTruckHUD();
+  playScoreNote(world.dumpTruck.loadCount);
+  world.spawnParticles(bedPos.x, bedPos.y + 0.4, bedPos.z, 18, [0xfbbf24, 0x34d399, 0x60a5fa, 0xf472b6], 3.2, 6.2, 1.1);
+
+  if (world.dumpTruck.loadCount >= world.dumpTruck.maxLoad) {
+    world.dumpTruck.state = 'leaving';
+    world.dumpTruck.stateTimer = 0;
+    playHonk();
+    playFanfare();
+    world.spawnConfetti(bedPos.x, bedPos.y + 1.1, bedPos.z, 54);
+    showCheer();
+    // Spawn fresh toys so the sandbox always stays lively!
+    if (items.length < 8) {
+      spawnItems(6, true);
+    }
+    setTimeout(() => {
+      updateTruckHUD();
+    }, 2400);
+  } else {
+    showHint(`Tuyệt! Xe Ben đã có ${world.dumpTruck.loadCount}/${world.dumpTruck.maxLoad} món! 🚚`);
+  }
+}
+
+// Vehicle Mode Switcher
+function setMode(nextMode) {
+  unlockAudio();
+  if (vehicle.mode === nextMode) return;
+  // Safely drop held item if switching mid-hold
+  if (heldItem) {
+    triggerPrimaryAction();
+  }
+  vehicle.setMode(nextMode);
+  btnModeExcavator.classList.toggle('is-active', nextMode === 'excavator');
+  btnModeCrane.classList.toggle('is-active', nextMode === 'crane');
+  playSparkle();
+  showHint(
+    nextMode === 'excavator'
+      ? 'Đã đổi sang Xe Múc cát! 🚜'
+      : 'Đã đổi sang Xe Cẩu gắp đồ! 🏗️'
+  );
+  updateActionUI();
+}
+
+btnModeExcavator.addEventListener('click', () => setMode('excavator'));
+btnModeCrane.addEventListener('click', () => setMode('crane'));
+
+btnAction.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  triggerPrimaryAction();
+});
+
+btnHonk.addEventListener('click', () => {
+  unlockAudio();
+  playHonk();
+  world.dumpTruck.bounce = 0.2;
+  showHint('Bíp-Bíp! Xin chào Bé Mango! 📣');
+});
+
+btnSpawn.addEventListener('click', () => {
+  unlockAudio();
+  playSparkle();
+  spawnItems(5, true);
+  showHint('Thả thêm đồ chơi & vịt vàng vào bãi cát! ✨');
+});
+
+btnResetSand.addEventListener('click', () => {
+  unlockAudio();
+  world.resetSand();
+  playSparkle();
+  world.spawnParticles(0, 0.8, 0, 24, [0xfbbf24, 0xfde68a, 0x38bdf8], 3.5, 6.0, 1.0);
+  showHint('Đã san phẳng bãi cát mới tinh! 🏖️');
+});
+
+btnCamera.addEventListener('click', () => {
+  unlockAudio();
+  cameraModeIdx = (cameraModeIdx + 1) % CAMERA_MODES.length;
+  userYawOffset = 0;
+  userPitchOffset = 0;
+  cameraLabel.textContent = CAMERA_MODES[cameraModeIdx].label;
+  playPop();
+  showHint(`Góc nhìn: ${CAMERA_MODES[cameraModeIdx].label} 🎥`);
+});
+
+btnSound.addEventListener('click', () => {
+  const on = toggleSound();
+  soundIcon.textContent = on ? '🔊' : '🔇';
+  btnSound.setAttribute('aria-pressed', String(on));
+  if (on) {
+    unlockAudio();
+    playPop();
+  }
+});
+
+// Canvas pointer orbit & playful tap interaction
+const raycaster = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+let camDragId = null;
+let camDragStartX = 0;
+let camDragStartY = 0;
+let camDragMoved = 0;
+
+canvas.addEventListener('pointerdown', (e) => {
+  unlockAudio();
+  if (camDragId !== null) return;
+  camDragId = e.pointerId;
+  camDragStartX = e.clientX;
+  camDragStartY = e.clientY;
+  camDragMoved = 0;
+  canvas.setPointerCapture(e.pointerId);
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== camDragId) return;
+  const dx = e.clientX - camDragStartX;
+  const dy = e.clientY - camDragStartY;
+  camDragMoved += Math.hypot(dx, dy);
+  camDragStartX = e.clientX;
+  camDragStartY = e.clientY;
+  userYawOffset -= dx * 0.0055;
+  userPitchOffset = THREE.MathUtils.clamp(userPitchOffset + dy * 0.004, -0.35, 0.45);
+});
+
+canvas.addEventListener('pointerup', (e) => {
+  if (e.pointerId !== camDragId) return;
+  camDragId = null;
+  if (camDragMoved < 10) {
+    // Quick tap on water or dump truck!
+    ndc.x = (e.clientX / window.innerWidth) * 2 - 1;
+    ndc.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    raycaster.setFromCamera(ndc, camera);
+    const truckHits = raycaster.intersectObject(world.dumpTruck.root, true);
+    if (truckHits.length > 0) {
+      playHonk();
+      world.dumpTruck.bounce = 0.24;
+      if (world.dumpTruck.loadCount > 0 && world.dumpTruck.state === 'parked') {
+        world.dumpTruck.state = 'leaving';
+        world.dumpTruck.stateTimer = 0;
+        playFanfare();
+        const bp = world.dumpTruck.getBedWorldPos();
+        world.spawnConfetti(bp.x, bp.y + 1, bp.z, 40);
+        showCheer();
+      }
+      return;
+    }
+    const waterHits = raycaster.intersectObject(world.waterMesh, false);
+    if (waterHits.length > 0) {
+      const p = waterHits[0].point;
+      if (isPointInWater(p.x, p.z)) {
+        playWaterSplash(0.8);
+        world.spawnRipple(p.x, p.z, 2.6);
+        world.spawnParticles(p.x, SANDBOX.waterLevel + 0.06, p.z, 12, [0x38bdf8, 0xbae6fd, 0xffffff], 2.4, 7.6, 0.9);
+      }
+      return;
+    }
+    const sandHits = raycaster.intersectObject(world.sandMesh, false);
+    if (sandHits.length > 0) {
+      world.showTargetRing(sandHits[0].point.x, sandHits[0].point.z);
+    }
+  }
+});
+
+canvas.addEventListener('pointercancel', () => {
+  camDragId = null;
+});
+
+// Keyboard support for desktop testing & play
+window.addEventListener('keydown', (e) => {
+  if (e.repeat && (e.code === 'Space' || e.code === 'KeyH' || e.code === 'KeyC')) return;
+  keys.add(e.code);
+  if (e.code === 'Space') {
+    e.preventDefault();
+    triggerPrimaryAction();
+  } else if (e.code === 'KeyH') {
+    playHonk();
+    world.dumpTruck.bounce = 0.2;
+  } else if (e.code === 'Digit1') {
+    setMode('excavator');
+  } else if (e.code === 'Digit2') {
+    setMode('crane');
+  } else if (e.code === 'KeyC') {
+    btnCamera.click();
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  keys.delete(e.code);
+});
+
+// Responsive resize handling (iPad mini 6 & iPhone portrait/landscape)
+function handleResize() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.fov = w < h ? 58 : 45;
+  camera.updateProjectionMatrix();
+}
+
+window.addEventListener('resize', handleResize);
+window.addEventListener('orientationchange', () => setTimeout(handleResize, 120));
+handleResize();
+updateActionUI();
+updateTruckHUD();
+
+// Main Simulation Loop
+const clock = new THREE.Clock();
+let prevX = vehicle.x;
+let prevZ = vehicle.z;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, clock.getDelta());
+  const elapsed = clock.elapsedTime;
+
+  // Combine virtual joysticks + keyboard
+  let driveY = input.driveY;
+  let driveX = input.driveX;
+  let armX = input.armX;
+  let armY = input.armY;
+  let reach = input.reach;
+
+  if (keys.has('KeyW')) driveY += 1;
+  if (keys.has('KeyS')) driveY -= 1;
+  if (keys.has('KeyA')) driveX -= 1;
+  if (keys.has('KeyD')) driveX += 1;
+  if (keys.has('ArrowLeft')) armX -= 1;
+  if (keys.has('ArrowRight')) armX += 1;
+  if (keys.has('ArrowUp')) armY += 1;
+  if (keys.has('ArrowDown')) armY -= 1;
+  if (keys.has('KeyQ')) reach -= 1;
+  if (keys.has('KeyE')) reach += 1;
+
+  driveY = THREE.MathUtils.clamp(driveY, -1, 1);
+  driveX = THREE.MathUtils.clamp(driveX, -1, 1);
+  armX = THREE.MathUtils.clamp(armX, -1, 1);
+  armY = THREE.MathUtils.clamp(armY, -1, 1);
+  reach = THREE.MathUtils.clamp(reach, -1, 1);
+
+  // RC Chassis movement
+  const moveSpeed = 3.85;
+  const steerSpeed = 1.9;
+  vehicle.heading -= driveX * steerSpeed * dt;
+  const forwardSpeed = driveY * moveSpeed;
+  const nextX = vehicle.x + Math.cos(vehicle.heading) * forwardSpeed * dt;
+  const nextZ = vehicle.z - Math.sin(vehicle.heading) * forwardSpeed * dt;
+
+  // Clamp softly inside wooden sandbox frame
+  const boundX = SANDBOX.halfW - 1.55;
+  const boundZ = SANDBOX.halfD - 1.55;
+  const clampedX = THREE.MathUtils.clamp(nextX, -boundX, boundX);
+  const clampedZ = THREE.MathUtils.clamp(nextZ, -boundZ, boundZ);
+
+  // Gentle collision with parked dump truck
+  const distTruck = Math.hypot(clampedX - world.dumpTruck.homeX, clampedZ - world.dumpTruck.homeZ);
+  if (world.dumpTruck.state === 'parked' && distTruck < 2.65) {
+    const pushAngle = Math.atan2(clampedZ - world.dumpTruck.homeZ, clampedX - world.dumpTruck.homeX);
+    vehicle.x = world.dumpTruck.homeX + Math.cos(pushAngle) * 2.65;
+    vehicle.z = world.dumpTruck.homeZ + Math.sin(pushAngle) * 2.65;
+  } else {
+    vehicle.x = clampedX;
+    vehicle.z = clampedZ;
+  }
+
+  // Animate rubber tracks & dust/water splashes while driving
+  const driveMag = Math.hypot(driveX, driveY);
+  if (driveMag > 0.06) {
+    const wheelDelta = (driveY * 4.8 + Math.abs(driveX) * 1.4) * dt;
+    vehicle.trackTex.offset.y -= wheelDelta * 0.35;
+    vehicle.trackWheels.forEach((w) => {
+      w.rotation.z -= wheelDelta * 1.3;
+    });
+
+    if (elapsed - lastTrackSplashTime > 0.14) {
+      lastTrackSplashTime = elapsed;
+      if (isPointInWater(vehicle.x, vehicle.z)) {
+        world.spawnRipple(vehicle.x, vehicle.z, 2.2);
+        world.spawnParticles(vehicle.x, SANDBOX.waterLevel + 0.08, vehicle.z, 5, [0x7dd3fc, 0xffffff], 1.8, 7.0, 0.78);
+        playWaterSplash(0.45);
+      } else {
+        const backX = vehicle.x - Math.cos(vehicle.heading) * 1.0;
+        const backZ = vehicle.z + Math.sin(vehicle.heading) * 1.0;
+        world.spawnParticles(backX, world.getSandHeight(backX, backZ) + 0.12, backZ, 3, [0xf6cf7c, 0xd9a85a], 1.2, 4.2, 0.65);
+      }
+    }
+  }
+
+  // Upper turret & arm articulation
+  if (Math.abs(armX) > 0.05) {
+    vehicle.turretAngle -= armX * 1.55 * dt;
+    playHydraulicWhir(armX);
+  }
+  if (vehicle.mode === 'excavator') {
+    if (Math.abs(armY) > 0.05) {
+      vehicle.boomAngle = THREE.MathUtils.clamp(vehicle.boomAngle + armY * 1.15 * dt, 0.02, 1.28);
+      playHydraulicWhir(armY);
+    }
+    if (Math.abs(reach) > 0.05) {
+      vehicle.stickAngle = THREE.MathUtils.clamp(vehicle.stickAngle - reach * 1.1 * dt, -1.95, -0.35);
+      playHydraulicWhir(reach);
+    }
+    // Keep bucket smoothly curled during scoop/dump action
+    let targetBucket = heldItem || vehicle.sandFill > 0.2 ? 0.55 : -0.15;
+    if (actionAnimTimer > 0) {
+      actionAnimTimer = Math.max(0, actionAnimTimer - dt);
+      targetBucket = actionAnimKind === 'scoop' ? 0.92 : -1.05;
+    }
+    vehicle.bucketAngle = THREE.MathUtils.lerp(vehicle.bucketAngle, targetBucket, dt * 8.5);
+  } else {
+    if (Math.abs(armY) > 0.05) {
+      vehicle.craneBoomAngle = THREE.MathUtils.clamp(vehicle.craneBoomAngle + armY * 0.95 * dt, 0.35, 1.28);
+      playHydraulicWhir(armY);
+    }
+    if (Math.abs(reach) > 0.05) {
+      vehicle.cableLength = THREE.MathUtils.clamp(vehicle.cableLength + reach * 2.2 * dt, 0.95, 4.4);
+      playHydraulicWhir(reach);
+    }
+    if (actionAnimTimer > 0) {
+      actionAnimTimer = Math.max(0, actionAnimTimer - dt);
+    }
+    const targetOpen = heldItem ? 0.14 : 0.65;
+    vehicle.clawOpen = THREE.MathUtils.lerp(vehicle.clawOpen, targetOpen, dt * 7);
+  }
+
+  // Crane cable gentle pendulum sway driven by vehicle acceleration & swing
+  const vx = (vehicle.x - prevX) / Math.max(0.001, dt);
+  const vz = (vehicle.z - prevZ) / Math.max(0.001, dt);
+  prevX = vehicle.x;
+  prevZ = vehicle.z;
+  const accelImpulseZ = -driveY * 0.5 - armX * 0.35;
+  const accelImpulseX = Math.hypot(vx, vz) * 0.04 * Math.sin(elapsed * 4);
+  vehicle.swayVelZ += (-vehicle.swayZ * 18 - vehicle.swayVelZ * 3.4 + accelImpulseZ) * dt;
+  vehicle.swayVelX += (-vehicle.swayX * 18 - vehicle.swayVelX * 3.4 + accelImpulseX) * dt;
+  vehicle.swayZ = THREE.MathUtils.clamp(vehicle.swayZ + vehicle.swayVelZ * dt, -0.35, 0.35);
+  vehicle.swayX = THREE.MathUtils.clamp(vehicle.swayX + vehicle.swayVelX * dt, -0.35, 0.35);
+
+  // Subtle RC engine hum
+  updateEngineSound(Math.max(driveMag, Math.abs(armX) * 0.45, Math.abs(armY) * 0.35));
+
+  // Sit vehicle smoothly on sand heightfield (doesn't sink deeply below shallow water edge)
+  const groundY = Math.max(SANDBOX.waterLevel - 0.18, world.getSandHeight(vehicle.x, vehicle.z));
+  vehicle.applyTransforms(elapsed, groundY);
+
+  // Automatic splash when dipping bucket/claw into the water pond!
+  const toolPos = vehicle.getToolWorldPos();
+  if (
+    isPointInWater(toolPos.x, toolPos.z) &&
+    toolPos.y < SANDBOX.waterLevel + 0.18 &&
+    elapsed - lastWaterToolSplash > 0.38
+  ) {
+    lastWaterToolSplash = elapsed;
+    world.spawnRipple(toolPos.x, toolPos.z, 2.3);
+    world.spawnParticles(toolPos.x, SANDBOX.waterLevel + 0.08, toolPos.z, 8, [0x38bdf8, 0xffffff], 2.0, 7.2, 0.85);
+  }
+
+  // Update toys gravity, sand resting, and water floating physics (duckies bob!)
+  for (const it of items) {
+    if (it.state !== 'ground') continue;
+    const sandY = world.getSandHeight(it.x, it.z);
+    const waterNow = isPointInWater(it.x, it.z);
+    const surfaceY =
+      it.type === 'duck' && waterNow
+        ? SANDBOX.waterLevel + 0.02 + Math.sin(elapsed * 2.8 + it.bobOffset) * 0.045
+        : sandY;
+
+    if (it.y > surfaceY + 0.01 || it.vy > 0) {
+      it.vy -= 11.5 * dt;
+      it.y += it.vy * dt;
+      if (it.y <= surfaceY) {
+        if (!it.inWater && waterNow && it.vy < -2.0) {
+          playWaterSplash(0.65);
+          world.spawnRipple(it.x, it.z, 2.1);
+        }
+        it.y = surfaceY;
+        it.vy = Math.abs(it.vy) > 1.8 ? -it.vy * 0.28 : 0;
+      }
+    } else {
+      it.y = THREE.MathUtils.lerp(it.y, surfaceY, dt * 8);
+    }
+
+    it.inWater = waterNow;
+    it.mesh.position.set(it.x, it.y, it.z);
+    if (it.type === 'duck' && waterNow) {
+      it.mesh.rotation.z = Math.sin(elapsed * 2.2 + it.bobOffset) * 0.09;
+      it.mesh.rotation.y += dt * 0.18;
+    } else {
+      it.mesh.rotation.z = THREE.MathUtils.lerp(it.mesh.rotation.z, 0, dt * 5);
+    }
+  }
+
+  // Update dump truck & sandbox world
+  world.dumpTruck.update(dt, elapsed);
+  world.updateWorld(dt, elapsed);
+
+  // Smooth Camera Rig
+  const mode = CAMERA_MODES[cameraModeIdx].id;
+  if (mode === 'overview') {
+    const yaw = userYawOffset;
+    const pitch = THREE.MathUtils.clamp(0.72 + userPitchOffset, 0.35, 1.25);
+    const dist = window.innerWidth < window.innerHeight ? 24.5 : 19.5;
+    desiredLookAt.set(0.2, 0.1, 0.2);
+    desiredCamPos.set(
+      desiredLookAt.x + Math.sin(yaw) * Math.cos(pitch) * dist,
+      desiredLookAt.y + Math.sin(pitch) * dist,
+      desiredLookAt.z + Math.cos(yaw) * Math.cos(pitch) * dist
+    );
+  } else if (mode === 'close') {
+    const yaw = -vehicle.heading - Math.PI * 0.35 + userYawOffset;
+    const pitch = THREE.MathUtils.clamp(0.42 + userPitchOffset, 0.2, 0.9);
+    const dist = 8.8;
+    desiredLookAt.set(vehicle.x + Math.cos(vehicle.heading) * 1.4, groundY + 1.1, vehicle.z - Math.sin(vehicle.heading) * 1.4);
+    desiredCamPos.set(
+      desiredLookAt.x + Math.sin(yaw) * Math.cos(pitch) * dist,
+      desiredLookAt.y + Math.sin(pitch) * dist,
+      desiredLookAt.z + Math.cos(yaw) * Math.cos(pitch) * dist
+    );
+  } else {
+    // 'rc' default — friendly elevated 3D view tracking the RC excavator & keeping pond/truck visible
+    const yaw = 0.28 + userYawOffset;
+    const pitch = THREE.MathUtils.clamp(0.64 + userPitchOffset, 0.34, 1.15);
+    const dist = window.innerWidth < window.innerHeight ? 18.5 : 14.5;
+    desiredLookAt.set(vehicle.x * 0.45, groundY + 0.65, vehicle.z * 0.45 - 0.1);
+    desiredCamPos.set(
+      desiredLookAt.x + Math.sin(yaw) * Math.cos(pitch) * dist,
+      desiredLookAt.y + Math.sin(pitch) * dist,
+      desiredLookAt.z + Math.cos(yaw) * Math.cos(pitch) * dist
+    );
+  }
+
+  camera.position.lerp(desiredCamPos, Math.min(1, dt * 4.5));
+  camTarget.lerp(desiredLookAt, Math.min(1, dt * 5.2));
+  camera.lookAt(camTarget);
+
+  renderer.render(scene, camera);
+}
+
+animate();

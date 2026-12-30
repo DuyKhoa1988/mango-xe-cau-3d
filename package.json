@@ -1,0 +1,12 @@
+{
+  "name": "mango-xe-cau-3d",
+  "version": "1.0.0",
+  "description": "Bãi Cát 3D Bé Mango — Game điều khiển xe múc, xe cẩu RC 3D có bãi nước cho bé trên iPad mini 6 và iPhone.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

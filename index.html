@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Xe Cẩu Mango 3D" />
+    <meta
+      name="description"
+      content="Công Trường Cát 3D Bé Mango — Điều khiển xe múc và xe cẩu 3D như xe RC thật trong bãi cát có bãi nước, tối ưu cho iPad mini 6 và iPhone."
+    />
+    <title>Xe Cẩu Bãi Cát 3D — Bé Mango</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='28' fill='%23fbbf24'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle'%3E%F0%9F%9A%9C%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Nunito:wght@700;800;900&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <div id="app" class="app">
+      <!-- Full-bleed 3D Canvas -->
+      <canvas id="game-canvas" aria-label="Bãi cát 3D xe cẩu Bé Mango"></canvas>
+
+      <!-- Floating Top HUD -->
+      <header class="hud-top">
+        <div class="hud-left">
+          <div class="brand-pill">
+            <span class="brand-emoji" aria-hidden="true">🥭</span>
+            <span class="brand-title">Bãi Cát Mango 3D</span>
+          </div>
+
+          <div class="mode-switch" role="group" aria-label="Chọn loại xe">
+            <button id="btn-mode-excavator" class="mode-btn is-active" type="button">
+              <span aria-hidden="true">🚜</span>
+              <span>Xe Múc</span>
+            </button>
+            <button id="btn-mode-crane" class="mode-btn" type="button">
+              <span aria-hidden="true">🏗️</span>
+              <span>Xe Cẩu</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="hud-right">
+          <div class="score-pill" id="truck-score-pill" title="Chở hàng vào xe ben">
+            <span aria-hidden="true">🚚</span>
+            <strong id="truck-load-text">0/5</strong>
+          </div>
+          <button id="btn-camera" class="icon-pill" type="button" aria-label="Đổi góc nhìn">
+            <span aria-hidden="true">🎥</span>
+            <span id="camera-label" class="icon-label">RC</span>
+          </button>
+          <button id="btn-sound" class="icon-pill" type="button" aria-label="Bật tắt âm thanh" aria-pressed="true">
+            <span id="sound-icon" aria-hidden="true">🔊</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Cheer / Praise Banner -->
+      <div id="cheer-banner" class="cheer-banner" aria-live="polite" hidden>
+        <span id="cheer-emoji" class="cheer-emoji" aria-hidden="true">🎉</span>
+        <span id="cheer-text" class="cheer-text">Giỏi quá Bé Mango ơi!</span>
+      </div>
+
+      <!-- Subtle floating status toast (e.g., water splash, scoop full) -->
+      <div id="hint-pill" class="hint-pill" aria-live="polite">
+        Kéo 2 cần gạt để lái xe &amp; múc cát nhé! 🏖️
+      </div>
+
+      <!-- RC Remote Controller Overlay -->
+      <section class="rc-overlay" aria-label="Bộ điều khiển từ xa RC">
+        <!-- Left Joystick: Drive Forward/Back & Steer Left/Right -->
+        <div class="joystick-dock joystick-dock-left">
+          <div class="joystick-label">LÁI XE</div>
+          <div id="joy-drive" class="joystick-base" role="application" aria-label="Cần lái xe">
+            <span class="joy-arrow joy-up" aria-hidden="true">▲</span>
+            <span class="joy-arrow joy-down" aria-hidden="true">▼</span>
+            <span class="joy-arrow joy-left" aria-hidden="true">◀</span>
+            <span class="joy-arrow joy-right" aria-hidden="true">▶</span>
+            <div class="joystick-knob" id="joy-drive-knob"></div>
+          </div>
+        </div>
+
+        <!-- Center Action Console -->
+        <div class="rc-center">
+          <div class="reach-row" aria-label="Đưa tay cần hoặc dây cáp">
+            <button id="btn-reach-in" class="mini-rc-btn" type="button" aria-label="Thu cần">
+              <span aria-hidden="true">➖</span>
+              <span id="reach-in-label">Thu</span>
+            </button>
+            <button id="btn-honk" class="mini-rc-btn btn-honk" type="button" aria-label="Bấm còi">
+              <span aria-hidden="true">📣</span>
+              <span>Còi</span>
+            </button>
+            <button id="btn-spawn" class="mini-rc-btn btn-spawn" type="button" aria-label="Thêm đồ chơi">
+              <span aria-hidden="true">✨</span>
+              <span>Đồ chơi</span>
+            </button>
+            <button id="btn-reach-out" class="mini-rc-btn" type="button" aria-label="Vươn cần">
+              <span aria-hidden="true">➕</span>
+              <span id="reach-out-label">Vươn</span>
+            </button>
+          </div>
+
+          <div class="primary-row">
+            <button id="btn-action" class="btn-action-main" type="button">
+              <span id="action-icon" class="action-icon" aria-hidden="true">⛏️</span>
+              <span id="action-label" class="action-label">MÚC / ĐỔ</span>
+            </button>
+            <button id="btn-reset-sand" class="btn-sand-reset" type="button" aria-label="San phẳng cát" title="San phẳng bãi cát">
+              <span aria-hidden="true">🏖️</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Right Joystick: Rotate Turret & Boom Up/Down -->
+        <div class="joystick-dock joystick-dock-right">
+          <div class="joystick-label" id="right-joy-label">CẦN MÚC</div>
+          <div id="joy-arm" class="joystick-base" role="application" aria-label="Cần điều khiển tay múc">
+            <span class="joy-arrow joy-up" aria-hidden="true">▲</span>
+            <span class="joy-arrow joy-down" aria-hidden="true">▼</span>
+            <span class="joy-arrow joy-left" aria-hidden="true">◀</span>
+            <span class="joy-arrow joy-right" aria-hidden="true">▶</span>
+            <div class="joystick-knob joystick-knob-arm" id="joy-arm-knob"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
