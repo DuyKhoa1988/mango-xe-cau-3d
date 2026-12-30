@@ -82,10 +82,11 @@ camera.position.set(0, 12.5, 16.5);
 const world = createSandboxWorld(scene);
 const vehicle = createRCVehicle(scene);
 
-// Camera orbit state
+// Camera orbit & zoom state
 let cameraModeIdx = 0;
 let userYawOffset = 0;
 let userPitchOffset = 0;
+let userZoomScale = 1.0;
 const camTarget = new THREE.Vector3();
 const desiredCamPos = new THREE.Vector3();
 const desiredLookAt = new THREE.Vector3();
@@ -524,6 +525,7 @@ btnCamera.addEventListener('click', () => {
   cameraModeIdx = (cameraModeIdx + 1) % CAMERA_MODES.length;
   userYawOffset = 0;
   userPitchOffset = 0;
+  userZoomScale = 1.0;
   cameraLabel.textContent = CAMERA_MODES[cameraModeIdx].label;
   playPop();
   showHint(`Góc nhìn: ${CAMERA_MODES[cameraModeIdx].label} 🎥`);
@@ -539,39 +541,98 @@ btnSound.addEventListener('click', () => {
   }
 });
 
-// Canvas pointer orbit & playful tap interaction
+// Prevent iOS Safari browser-level pinch zoom & double-tap zoom so UI never locks zoomed in
+document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+document.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false });
+document.addEventListener('gestureend', (e) => e.preventDefault(), { passive: false });
+
+document.addEventListener(
+  'touchmove',
+  (e) => {
+    if (e.touches.length > 1) {
+      e.preventDefault();
+    }
+  },
+  { passive: false }
+);
+
+let lastGlobalTouchEnd = 0;
+document.addEventListener(
+  'touchend',
+  (e) => {
+    const now = performance.now();
+    const isButton = e.target && e.target.closest && e.target.closest('button');
+    if (!isButton && now - lastGlobalTouchEnd <= 320) {
+      e.preventDefault();
+    }
+    lastGlobalTouchEnd = now;
+  },
+  { passive: false }
+);
+
+// Canvas multi-touch orbit, 3D pinch-to-zoom, wheel zoom & playful tap interaction
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
-let camDragId = null;
-let camDragStartX = 0;
-let camDragStartY = 0;
+const canvasPointers = new Map();
+let lastPinchDist = null;
 let camDragMoved = 0;
+let pinchUsed = false;
+
+function getPinchDistance() {
+  const pts = Array.from(canvasPointers.values());
+  if (pts.length < 2) return null;
+  return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+}
 
 canvas.addEventListener('pointerdown', (e) => {
   unlockAudio();
-  if (camDragId !== null) return;
-  camDragId = e.pointerId;
-  camDragStartX = e.clientX;
-  camDragStartY = e.clientY;
-  camDragMoved = 0;
+  canvasPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   canvas.setPointerCapture(e.pointerId);
+  if (canvasPointers.size === 1) {
+    camDragMoved = 0;
+    pinchUsed = false;
+    lastPinchDist = null;
+  } else if (canvasPointers.size === 2) {
+    pinchUsed = true;
+    lastPinchDist = getPinchDistance();
+  }
 });
 
 canvas.addEventListener('pointermove', (e) => {
-  if (e.pointerId !== camDragId) return;
-  const dx = e.clientX - camDragStartX;
-  const dy = e.clientY - camDragStartY;
-  camDragMoved += Math.hypot(dx, dy);
-  camDragStartX = e.clientX;
-  camDragStartY = e.clientY;
-  userYawOffset -= dx * 0.0055;
-  userPitchOffset = THREE.MathUtils.clamp(userPitchOffset + dy * 0.004, -0.35, 0.45);
+  if (!canvasPointers.has(e.pointerId)) return;
+  const prev = canvasPointers.get(e.pointerId);
+  const dx = e.clientX - prev.x;
+  const dy = e.clientY - prev.y;
+  prev.x = e.clientX;
+  prev.y = e.clientY;
+
+  if (canvasPointers.size === 2) {
+    const dist = getPinchDistance();
+    if (lastPinchDist && dist && dist > 10) {
+      const ratio = lastPinchDist / dist;
+      userZoomScale = THREE.MathUtils.clamp(userZoomScale * ratio, 0.55, 1.65);
+    }
+    lastPinchDist = dist;
+    return;
+  }
+
+  if (canvasPointers.size === 1 && !pinchUsed) {
+    camDragMoved += Math.hypot(dx, dy);
+    userYawOffset -= dx * 0.0055;
+    userPitchOffset = THREE.MathUtils.clamp(userPitchOffset + dy * 0.004, -0.35, 0.45);
+  }
 });
 
-canvas.addEventListener('pointerup', (e) => {
-  if (e.pointerId !== camDragId) return;
-  camDragId = null;
-  if (camDragMoved < 10) {
+function endCanvasPointer(e, allowTap) {
+  if (!canvasPointers.has(e.pointerId)) return;
+  const remaining = canvasPointers.size - 1;
+  canvasPointers.delete(e.pointerId);
+
+  if (remaining < 2) {
+    lastPinchDist = null;
+  }
+
+  if (allowTap && remaining === 0 && !pinchUsed && camDragMoved < 10) {
     // Quick tap on water or dump truck!
     ndc.x = (e.clientX / window.innerWidth) * 2 - 1;
     ndc.y = -(e.clientY / window.innerHeight) * 2 + 1;
@@ -605,11 +666,20 @@ canvas.addEventListener('pointerup', (e) => {
       world.showTargetRing(sandHits[0].point.x, sandHits[0].point.z);
     }
   }
-});
+}
 
-canvas.addEventListener('pointercancel', () => {
-  camDragId = null;
-});
+canvas.addEventListener('pointerup', (e) => endCanvasPointer(e, true));
+canvas.addEventListener('pointercancel', (e) => endCanvasPointer(e, false));
+
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    const factor = e.deltaY > 0 ? 1.07 : 0.93;
+    userZoomScale = THREE.MathUtils.clamp(userZoomScale * factor, 0.55, 1.65);
+  },
+  { passive: false }
+);
 
 // Keyboard support for desktop testing & play
 window.addEventListener('keydown', (e) => {
@@ -844,7 +914,7 @@ function animate() {
   if (mode === 'overview') {
     const yaw = userYawOffset;
     const pitch = THREE.MathUtils.clamp(0.72 + userPitchOffset, 0.35, 1.25);
-    const dist = window.innerWidth < window.innerHeight ? 24.5 : 19.5;
+    const dist = (window.innerWidth < window.innerHeight ? 24.5 : 19.5) * userZoomScale;
     desiredLookAt.set(0.2, 0.1, 0.2);
     desiredCamPos.set(
       desiredLookAt.x + Math.sin(yaw) * Math.cos(pitch) * dist,
@@ -854,7 +924,7 @@ function animate() {
   } else if (mode === 'close') {
     const yaw = -vehicle.heading - Math.PI * 0.35 + userYawOffset;
     const pitch = THREE.MathUtils.clamp(0.42 + userPitchOffset, 0.2, 0.9);
-    const dist = 8.8;
+    const dist = 8.8 * userZoomScale;
     desiredLookAt.set(vehicle.x + Math.cos(vehicle.heading) * 1.4, groundY + 1.1, vehicle.z - Math.sin(vehicle.heading) * 1.4);
     desiredCamPos.set(
       desiredLookAt.x + Math.sin(yaw) * Math.cos(pitch) * dist,
@@ -865,7 +935,7 @@ function animate() {
     // 'rc' default — friendly elevated 3D view tracking the RC excavator & keeping pond/truck visible
     const yaw = 0.28 + userYawOffset;
     const pitch = THREE.MathUtils.clamp(0.64 + userPitchOffset, 0.34, 1.15);
-    const dist = window.innerWidth < window.innerHeight ? 18.5 : 14.5;
+    const dist = (window.innerWidth < window.innerHeight ? 18.5 : 14.5) * userZoomScale;
     desiredLookAt.set(vehicle.x * 0.45, groundY + 0.65, vehicle.z * 0.45 - 0.1);
     desiredCamPos.set(
       desiredLookAt.x + Math.sin(yaw) * Math.cos(pitch) * dist,
