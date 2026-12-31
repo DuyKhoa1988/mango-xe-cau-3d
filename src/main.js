@@ -894,7 +894,7 @@ function animate() {
     // Smooth full 360° bucket spin when pressing XOAY GÀU
     if (bucketSpinRemaining > 0) {
       const spinStep = Math.min(bucketSpinRemaining, 7.2 * dt);
-      vehicle.bucketAngle += spinStep;
+      vehicle.bucketAngle -= spinStep;
       bucketSpinTurnAngle += spinStep;
       bucketSpinRemaining -= spinStep;
       if (bucketSpinRemaining <= 0.0001) {
