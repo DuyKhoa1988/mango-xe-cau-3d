@@ -368,6 +368,8 @@ export function createRCVehicle(scene) {
   scene.add(root);
 
   const tempWorld = new THREE.Vector3();
+  const tempPulley = new THREE.Vector3();
+  root.rotation.order = 'YXZ';
 
   return {
     root,
@@ -386,7 +388,14 @@ export function createRCVehicle(scene) {
     x: -1.8,
     z: 1.5,
     heading: -0.28,
+    pitch: 0,
+    roll: 0,
+    velForward: 0,
+    velTurn: 0,
     turretAngle: 0,
+    turretVel: 0,
+    suspensionY: 0,
+    suspensionVel: 0,
     boomAngle: 0.72,
     stickAngle: -1.08,
     bucketAngle: 0.25,
@@ -418,6 +427,15 @@ export function createRCVehicle(scene) {
       return out;
     },
 
+    getPulleyWorldPos(out = tempPulley) {
+      cablePivot.getWorldPosition(out);
+      return out;
+    },
+
+    kickSuspension(impulse = -0.35) {
+      this.suspensionVel += impulse;
+    },
+
     setSandFill(amount) {
       this.sandFill = Math.max(0, Math.min(1, amount));
       if (this.sandFill <= 0.04) {
@@ -433,8 +451,8 @@ export function createRCVehicle(scene) {
     },
 
     applyTransforms(elapsed, groundY) {
-      root.position.set(this.x, groundY, this.z);
-      root.rotation.y = this.heading;
+      root.position.set(this.x, groundY + this.suspensionY, this.z);
+      root.rotation.set(this.roll, this.heading, this.pitch);
       turret.rotation.y = this.turretAngle;
 
       // Beacon flash
@@ -448,8 +466,8 @@ export function createRCVehicle(scene) {
 
       // Crane joint rotations & counter-leveled swaying cable
       craneBoomPivot.rotation.z = this.craneBoomAngle;
-      cablePivot.rotation.z = -this.craneBoomAngle + this.swayZ;
-      cablePivot.rotation.x = this.swayX;
+      cablePivot.rotation.z = -this.craneBoomAngle - this.pitch + this.swayZ;
+      cablePivot.rotation.x = -this.roll + this.swayX;
 
       cableLine.scale.y = this.cableLength;
       cableLine.position.y = -this.cableLength / 2;

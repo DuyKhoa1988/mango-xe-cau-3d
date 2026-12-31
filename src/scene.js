@@ -206,14 +206,69 @@ export function createSandboxWorld(scene) {
     return hx0 + (hx1 - hx0) * fz;
   }
 
-  function deformSand(wx, wz, radius, delta) {
+  // Heightfield gradient (dh/dx, dh/dz) for terrain tilt and slope rolling
+  function getSandSlope(wx, wz) {
+    const eps = 0.28;
+    const hx1 = getSandHeight(wx + eps, wz);
+    const hx0 = getSandHeight(wx - eps, wz);
+    const hz1 = getSandHeight(wx, wz + eps);
+    const hz0 = getSandHeight(wx, wz - eps);
+    return {
+      gx: (hx1 - hx0) / (2 * eps),
+      gz: (hz1 - hz0) / (2 * eps),
+    };
+  }
+
+  // Granular angle-of-repose relaxation so steep pits/mounds slump naturally like real sand
+  function relaxSandArea(minIx, maxIx, minIz, maxIz, passes = 2) {
+    const stride = SANDBOX.segX + 1;
+    const cellW = SANDBOX.width / SANDBOX.segX;
+    const maxStep = cellW * 0.56; // ~29° natural dry sand angle of repose
+
+    const x0 = Math.max(1, minIx - 2);
+    const x1 = Math.min(SANDBOX.segX - 1, maxIx + 2);
+    const z0 = Math.max(1, minIz - 2);
+    const z1 = Math.min(SANDBOX.segZ - 1, maxIz + 2);
+
+    const neighbors = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+
+    for (let p = 0; p < passes; p++) {
+      for (let iz = z0; iz <= z1; iz++) {
+        for (let ix = x0; ix <= x1; ix++) {
+          const idx = iz * stride + ix;
+          let h = posAttr.getY(idx);
+          for (let n = 0; n < 4; n++) {
+            const nix = ix + neighbors[n][0];
+            const niz = iz + neighbors[n][1];
+            const nIdx = niz * stride + nix;
+            const nh = posAttr.getY(nIdx);
+            const diff = h - nh;
+            if (diff > maxStep) {
+              const transfer = (diff - maxStep) * 0.24;
+              h -= transfer;
+              posAttr.setY(idx, h);
+              posAttr.setY(nIdx, nh + transfer);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  function deformSand(wx, wz, radius, delta, opts = {}) {
     const stride = SANDBOX.segX + 1;
     const cellW = SANDBOX.width / SANDBOX.segX;
     const cellD = SANDBOX.depth / SANDBOX.segZ;
-    const minIx = Math.max(1, Math.floor((wx - radius + SANDBOX.halfW) / cellW));
-    const maxIx = Math.min(SANDBOX.segX - 1, Math.ceil((wx + radius + SANDBOX.halfW) / cellW));
-    const minIz = Math.max(1, Math.floor((wz - radius + SANDBOX.halfD) / cellD));
-    const maxIz = Math.min(SANDBOX.segZ - 1, Math.ceil((wz + radius + SANDBOX.halfD) / cellD));
+    const bermRadius = delta < 0 && opts.berm !== false ? radius * 1.42 : radius;
+    const minIx = Math.max(1, Math.floor((wx - bermRadius + SANDBOX.halfW) / cellW));
+    const maxIx = Math.min(SANDBOX.segX - 1, Math.ceil((wx + bermRadius + SANDBOX.halfW) / cellW));
+    const minIz = Math.max(1, Math.floor((wz - bermRadius + SANDBOX.halfD) / cellD));
+    const maxIz = Math.min(SANDBOX.segZ - 1, Math.ceil((wz + bermRadius + SANDBOX.halfD) / cellD));
 
     let changedVolume = 0;
     for (let iz = minIz; iz <= maxIz; iz++) {
@@ -222,13 +277,24 @@ export function createSandboxWorld(scene) {
         const vx = posAttr.getX(idx);
         const vz = posAttr.getZ(idx);
         const d = Math.hypot(vx - wx, vz - wz);
+        let applyDelta = 0;
+
         if (d < radius) {
           const t = 1 - d / radius;
           const w = t * t * (3 - 2 * t);
+          applyDelta = delta * w;
+        } else if (delta < 0 && opts.berm !== false && d < bermRadius) {
+          // Displaced sand forms a soft raised rim around dug pits
+          const rt = 1 - Math.abs((d - (radius + bermRadius) * 0.5) / ((bermRadius - radius) * 0.5));
+          const rw = Math.max(0, rt);
+          applyDelta = -delta * 0.22 * rw * rw;
+        }
+
+        if (Math.abs(applyDelta) > 0.0001) {
           const oldY = posAttr.getY(idx);
-          const minY = isPointInWater(vx, vz, 0.25) ? -0.78 : -0.45;
-          const maxY = 1.25;
-          const newY = Math.max(minY, Math.min(maxY, oldY + delta * w));
+          const minY = isPointInWater(vx, vz, 0.25) ? -0.78 : -0.48;
+          const maxY = 1.28;
+          const newY = Math.max(minY, Math.min(maxY, oldY + applyDelta));
           if (Math.abs(newY - oldY) > 0.0001) {
             posAttr.setY(idx, newY);
             changedVolume += newY - oldY;
@@ -237,12 +303,21 @@ export function createSandboxWorld(scene) {
       }
     }
 
-    if (Math.abs(changedVolume) > 0.001) {
+    if (Math.abs(changedVolume) > 0.0008) {
+      if (opts.relax !== false) {
+        relaxSandArea(minIx, maxIx, minIz, maxIz, opts.passes || 2);
+      }
       posAttr.needsUpdate = true;
       sandGeo.computeVertexNormals();
       refreshSandColors();
     }
     return changedVolume;
+  }
+
+  // Lightly imprint rubber track ruts as the RC vehicle drives over sand
+  function imprintTrack(wx, wz, radius = 0.42, depth = 0.018) {
+    if (isPointInWater(wx, wz, -0.15)) return;
+    deformSand(wx, wz, radius, -depth, { berm: false, relax: false });
   }
 
   function resetSand() {
@@ -519,7 +594,9 @@ export function createSandboxWorld(scene) {
     waterMesh,
     dumpTruck,
     getSandHeight,
+    getSandSlope,
     deformSand,
+    imprintTrack,
     resetSand,
     spawnRipple,
     showTargetRing,
