@@ -446,13 +446,11 @@ function releaseBucketLoad(toolPos) {
     const fillAmount = vehicle.sandFill;
     if (targetTruck && targetTruck.cargoType === 'sand') {
       // Correct! Sand goes into the Sand Truck!
-      if (!rejectedWrong) {
-        targetTruck.setSandLevel((targetTruck.loadCount + 1) / targetTruck.maxLoad);
-        handleTruckScored(targetTruck, bedPos);
-      }
+      targetTruck.setSandLevel((targetTruck.loadCount + 1) / targetTruck.maxLoad);
+      handleTruckScored(targetTruck, bedPos);
     } else if (targetTruck && targetTruck.cargoType === 'toy') {
       // If bucket was carrying ONLY sand (not delivering a toy), reject & alert wrong truck!
-      if (!acceptedToy) {
+      if (true) {
         showWrongCargoError(targetTruck);
         world.spawnParticles(
           toolPos.x,
@@ -1772,7 +1770,7 @@ function animate() {
       const digRate = bucketSpinRemaining > 0 ? 0.55 : 0.32;
       world.deformSand(toolPos.x, toolPos.z, 1.15, -digRate * dt);
 
-      if (vehicle.sandFill < 1.0) {
+      if (vehicle.sandFill < 1.0 && !heldItem) {
         const prevFill = vehicle.sandFill;
         vehicle.setSandFill(prevFill + (bucketSpinRemaining > 0 ? 2.2 : 1.45) * dt);
         if (prevFill <= 0.2 && vehicle.sandFill > 0.2) {
@@ -1804,7 +1802,7 @@ function animate() {
       }
 
       // Scoop up any nearby toy item automatically when bucket sweeps through it!
-      if (!heldItem) {
+      if (!heldItem && vehicle.sandFill <= 0.2) {
         for (const it of items) {
           if (it.state !== 'ground') continue;
           const dHoriz = Math.hypot(it.x - toolPos.x, it.z - toolPos.z);
