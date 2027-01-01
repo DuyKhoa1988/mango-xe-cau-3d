@@ -198,6 +198,9 @@ const HOAI_MY_CLIPS = {
   'Tuyệt vời quá Mango!': './audio/cheer_2.mp3',
   'Xe cẩu siêu đỉnh luôn!': './audio/cheer_3.mp3',
   'Hoan hô Bé Mango!': './audio/cheer_4.mp3',
+  'Xe đang tự múc cát nhé Bé Mango!': './audio/auto_sand.mp3',
+  'Xe đi múc đồ chơi nào!': './audio/auto_toy.mp3',
+  'Đem đổ vào xe tải thôi!': './audio/auto_dump.mp3',
 };
 
 let currentVoiceAudio = null;

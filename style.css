@@ -172,10 +172,85 @@ body {
   color: var(--slate-700);
 }
 
+/* Quick One-Tap Auto Control Bar */
+.quick-bar {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 56px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: calc(100vw - 16px);
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: rgba(255, 251, 235, 0.78);
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.16);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.quick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  font-family: inherit;
+  font-weight: 900;
+  font-size: 0.88rem;
+  color: #ffffff;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.16);
+  transition: transform 0.12s ease, box-shadow 0.15s ease, filter 0.15s ease;
+}
+
+.quick-btn-sand {
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+}
+
+.quick-btn-toy {
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+}
+
+.quick-btn-dump {
+  background: linear-gradient(135deg, #10b981, #059669);
+}
+
+.quick-btn:active {
+  transform: scale(0.94);
+}
+
+.quick-btn.is-running {
+  box-shadow: 0 0 0 3px #fef08a, 0 6px 16px rgba(15, 23, 42, 0.25);
+  animation: quickPulse 1s ease-in-out infinite;
+}
+
+@keyframes quickPulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.05);
+  }
+}
+
+.quick-icon {
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
 /* Cheer banner */
 .cheer-banner {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  top: calc(env(safe-area-inset-top, 0px) + 110px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 30;
@@ -215,7 +290,7 @@ body {
 /* Subtle floating hint pill */
 .hint-pill {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 58px);
+  top: calc(env(safe-area-inset-top, 0px) + 110px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 15;
@@ -482,8 +557,29 @@ body {
     display: none;
   }
 
+  .quick-bar {
+    top: calc(env(safe-area-inset-top, 0px) + 50px);
+    gap: 5px;
+    padding: 4px 6px;
+  }
+
+  .quick-btn {
+    height: 34px;
+    padding: 0 10px;
+    font-size: 0.78rem;
+    gap: 4px;
+  }
+
+  .quick-icon {
+    font-size: 0.92rem;
+  }
+
+  .cheer-banner {
+    top: calc(env(safe-area-inset-top, 0px) + 98px);
+  }
+
   .hint-pill {
-    top: calc(env(safe-area-inset-top, 0px) + 52px);
+    top: calc(env(safe-area-inset-top, 0px) + 98px);
     font-size: 0.72rem;
     padding: 4px 10px;
   }
@@ -630,6 +726,17 @@ body {
     height: 34px;
     padding: 0 10px;
     font-size: 0.82rem;
+  }
+  .quick-bar {
+    top: calc(env(safe-area-inset-top, 0px) + 44px);
+    gap: 5px;
+    padding: 3px 6px;
+  }
+  .quick-btn {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 0.74rem;
+    gap: 4px;
   }
   .hint-pill {
     display: none;
