@@ -62,9 +62,13 @@
         </div>
 
         <div class="hud-right">
-          <div class="score-pill" id="truck-score-pill" title="Chở hàng vào xe ben">
-            <span aria-hidden="true">🚚</span>
-            <strong id="truck-load-text">0/5</strong>
+          <div class="score-pill score-pill-toy" id="toy-score-pill" title="Xe chở đồ chơi">
+            <span aria-hidden="true">🧸</span>
+            <strong id="toy-load-text">0/5</strong>
+          </div>
+          <div class="score-pill score-pill-sand" id="sand-score-pill" title="Xe chở cát">
+            <span aria-hidden="true">🏖️</span>
+            <strong id="sand-load-text">0/5</strong>
           </div>
           <button id="btn-camera" class="icon-pill" type="button" aria-label="Đổi góc nhìn">
             <span aria-hidden="true">🎥</span>
@@ -96,6 +100,12 @@
       <div id="cheer-banner" class="cheer-banner" aria-live="polite" hidden>
         <span id="cheer-emoji" class="cheer-emoji" aria-hidden="true">🎉</span>
         <span id="cheer-text" class="cheer-text">Giỏi quá Bé Mango ơi!</span>
+      </div>
+
+      <!-- Wrong Cargo Error Banner -->
+      <div id="error-banner" class="error-banner" role="alert" aria-live="assertive" hidden>
+        <span class="error-emoji" aria-hidden="true">⚠️</span>
+        <span id="error-text" class="error-text">Ôi nhầm rồi!</span>
       </div>
 
       <!-- Subtle floating status toast (e.g., water splash, scoop full) -->

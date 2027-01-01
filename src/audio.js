@@ -193,6 +193,11 @@ export function playSparkle() {
   });
 }
 
+export function playWrongBeep() {
+  playTone(320, 0.16, 'sawtooth', 0.09, 210, 0);
+  playTone(230, 0.24, 'sawtooth', 0.09, 145, 0.15);
+}
+
 const HOAI_MY_CLIPS = {
   'Giỏi quá Bé Mango ơi!': './audio/cheer_1.mp3',
   'Tuyệt vời quá Mango!': './audio/cheer_2.mp3',
@@ -201,6 +206,8 @@ const HOAI_MY_CLIPS = {
   'Xe đang tự múc cát nhé Bé Mango!': './audio/auto_sand.mp3',
   'Xe đi múc đồ chơi nào!': './audio/auto_toy.mp3',
   'Đem đổ vào xe tải thôi!': './audio/auto_dump.mp3',
+  'Ôi nhầm rồi! Xe này chỉ chở đồ chơi thôi nhé!': './audio/wrong_toy_truck.mp3',
+  'Ôi nhầm rồi! Xe này chỉ chở cát thôi nhé!': './audio/wrong_sand_truck.mp3',
 };
 
 let currentVoiceAudio = null;

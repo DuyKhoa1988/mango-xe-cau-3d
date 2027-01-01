@@ -13,6 +13,7 @@ import {
   playScoreNote,
   playFanfare,
   playSparkle,
+  playWrongBeep,
   speakVietnamese,
 } from './audio.js';
 import {
@@ -45,9 +46,12 @@ const btnCamera = document.getElementById('btn-camera');
 const cameraLabel = document.getElementById('camera-label');
 const btnSound = document.getElementById('btn-sound');
 const soundIcon = document.getElementById('sound-icon');
-const truckLoadText = document.getElementById('truck-load-text');
+const toyLoadText = document.getElementById('toy-load-text');
+const sandLoadText = document.getElementById('sand-load-text');
 const cheerBanner = document.getElementById('cheer-banner');
 const cheerText = document.getElementById('cheer-text');
+const errorBanner = document.getElementById('error-banner');
+const errorText = document.getElementById('error-text');
 const hintPill = document.getElementById('hint-pill');
 
 const btnAction = document.getElementById('btn-action');
@@ -150,8 +154,55 @@ function updateActionUI() {
   btnAction.classList.toggle('is-holding', hasLoad);
 }
 
+let errorTimeout = null;
+
+function showWrongCargoError(truck) {
+  playWrongBeep();
+  truck.triggerErrorShake();
+  const isToyTruck = truck.cargoType === 'toy';
+  const msg = isToyTruck
+    ? 'Ôi nhầm rồi! Xe này chỉ chở đồ chơi thôi nhé!'
+    : 'Ôi nhầm rồi! Xe này chỉ chở cát thôi nhé!';
+  if (errorText && errorBanner) {
+    errorText.textContent = msg;
+    errorBanner.hidden = false;
+    // Re-trigger shake animation cleanly
+    errorBanner.style.animation = 'none';
+    void errorBanner.offsetWidth;
+    errorBanner.style.animation = '';
+    if (errorTimeout) clearTimeout(errorTimeout);
+    errorTimeout = setTimeout(() => {
+      errorBanner.hidden = true;
+    }, 3100);
+  }
+  speakVietnamese(msg);
+}
+
 function updateTruckHUD() {
-  truckLoadText.textContent = `${world.dumpTruck.loadCount}/${world.dumpTruck.maxLoad}`;
+  if (toyLoadText) toyLoadText.textContent = `${world.toyTruck.loadCount}/${world.toyTruck.maxLoad}`;
+  if (sandLoadText) sandLoadText.textContent = `${world.sandTruck.loadCount}/${world.sandTruck.maxLoad}`;
+}
+
+function isNearAnyTruck(x, z, minDist = 2.95) {
+  for (const t of world.trucks) {
+    if (Math.hypot(x - t.homeX, z - t.homeZ) < minDist) return true;
+  }
+  return false;
+}
+
+function findNearestParkedTruck(x, z, maxDist = 2.95) {
+  let best = null;
+  let bestDist = maxDist;
+  for (const t of world.trucks) {
+    if (t.state !== 'parked') continue;
+    const bp = t.getBedWorldPos();
+    const d = Math.hypot(x - bp.x, z - bp.z);
+    if (d < bestDist) {
+      bestDist = d;
+      best = t;
+    }
+  }
+  return best;
 }
 
 const ITEM_PHYSICS = {
@@ -180,10 +231,10 @@ function spawnItems(count = 10, dropFromSky = false) {
       x = SANDBOX.waterCenterX + Math.cos(a) * SANDBOX.waterRx * r;
       z = SANDBOX.waterCenterZ + Math.sin(a) * SANDBOX.waterRz * r;
     } else {
-      for (let attempt = 0; attempt < 20; attempt++) {
+      for (let attempt = 0; attempt < 24; attempt++) {
         x = (Math.random() - 0.5) * (SANDBOX.width - 3.0);
         z = (Math.random() - 0.5) * (SANDBOX.depth - 3.0);
-        const nearTruck = Math.hypot(x - world.dumpTruck.homeX, z - world.dumpTruck.homeZ) < 2.9;
+        const nearTruck = isNearAnyTruck(x, z, 2.95);
         const nearVehicle = Math.hypot(x - vehicle.x, z - vehicle.z) < 2.2;
         if (!nearTruck && !nearVehicle) break;
       }
@@ -330,10 +381,10 @@ bindHoldReach(btnReachOut, 1);
 const toolWorldVel = new THREE.Vector3();
 
 function releaseBucketLoad(toolPos) {
-  const bedPos = world.dumpTruck.getBedWorldPos();
-  const nearTruck =
-    world.dumpTruck.state === 'parked' &&
-    Math.hypot(toolPos.x - bedPos.x, toolPos.z - bedPos.z) < 2.95;
+  const targetTruck = findNearestParkedTruck(toolPos.x, toolPos.z, 2.95);
+  const bedPos = targetTruck ? targetTruck.getBedWorldPos() : null;
+  let acceptedToy = false;
+  let rejectedWrong = false;
 
   if (heldItem) {
     const item = heldItem;
@@ -342,11 +393,33 @@ function releaseBucketLoad(toolPos) {
     anchor.remove(item.mesh);
     vehicle.kickSuspension(0.28);
 
-    if (nearTruck) {
+    if (targetTruck && targetTruck.cargoType === 'toy') {
+      // Correct! Toy goes into the Toy Truck!
       const idx = items.indexOf(item);
       if (idx !== -1) items.splice(idx, 1);
-      world.dumpTruck.addCargoVisual(item.mesh);
-      handleTruckScored(bedPos);
+      targetTruck.addCargoVisual(item.mesh);
+      handleTruckScored(targetTruck, bedPos);
+      acceptedToy = true;
+    } else if (targetTruck && targetTruck.cargoType === 'sand') {
+      // WRONG TRUCK! Sand truck rejects toys with error alert & bounces toy back onto sand
+      rejectedWrong = true;
+      showWrongCargoError(targetTruck);
+      const outAngle = Math.atan2(vehicle.z - targetTruck.homeZ, vehicle.x - targetTruck.homeX);
+      const dropX = THREE.MathUtils.clamp(targetTruck.homeX + Math.cos(outAngle) * 2.4, -SANDBOX.halfW + 0.7, SANDBOX.halfW - 0.7);
+      const dropZ = THREE.MathUtils.clamp(targetTruck.homeZ + Math.sin(outAngle) * 2.4, -SANDBOX.halfD + 0.7, SANDBOX.halfD - 0.7);
+      item.x = dropX;
+      item.z = dropZ;
+      item.y = Math.max(toolPos.y, world.getSandHeight(dropX, dropZ) + 0.8);
+      item.vx = Math.cos(outAngle) * 2.2;
+      item.vy = 1.6;
+      item.vz = Math.sin(outAngle) * 2.2;
+      item.rotVelX = (Math.random() - 0.5) * 5.0;
+      item.rotVelZ = (Math.random() - 0.5) * 5.0;
+      item.wasSubmerged = false;
+      item.state = 'ground';
+      item.mesh.scale.setScalar(1);
+      item.mesh.position.set(item.x, item.y, item.z);
+      scene.add(item.mesh);
     } else {
       const dropX = THREE.MathUtils.clamp(toolPos.x, -SANDBOX.halfW + 0.7, SANDBOX.halfW - 0.7);
       const dropZ = THREE.MathUtils.clamp(toolPos.z, -SANDBOX.halfD + 0.7, SANDBOX.halfD - 0.7);
@@ -371,9 +444,27 @@ function releaseBucketLoad(toolPos) {
   if (vehicle.sandFill > 0.2) {
     vehicle.kickSuspension(0.22);
     const fillAmount = vehicle.sandFill;
-    if (nearTruck) {
-      world.dumpTruck.setSandLevel((world.dumpTruck.loadCount + 1) / world.dumpTruck.maxLoad);
-      handleTruckScored(bedPos);
+    if (targetTruck && targetTruck.cargoType === 'sand') {
+      // Correct! Sand goes into the Sand Truck!
+      if (!rejectedWrong) {
+        targetTruck.setSandLevel((targetTruck.loadCount + 1) / targetTruck.maxLoad);
+        handleTruckScored(targetTruck, bedPos);
+      }
+    } else if (targetTruck && targetTruck.cargoType === 'toy') {
+      // If bucket was carrying ONLY sand (not delivering a toy), reject & alert wrong truck!
+      if (!acceptedToy) {
+        showWrongCargoError(targetTruck);
+        world.spawnParticles(
+          toolPos.x,
+          Math.max(toolPos.y, world.getSandHeight(toolPos.x, toolPos.z) + 0.35),
+          toolPos.z,
+          16,
+          [0xfbbf24, 0xfde68a, 0xef4444],
+          2.6,
+          8.5,
+          0.95
+        );
+      }
     } else {
       const dropX = THREE.MathUtils.clamp(toolPos.x, -SANDBOX.halfW + 0.8, SANDBOX.halfW - 0.8);
       const dropZ = THREE.MathUtils.clamp(toolPos.z, -SANDBOX.halfD + 0.8, SANDBOX.halfD - 0.8);
@@ -457,7 +548,7 @@ function triggerPrimaryAction() {
         world.spawnParticles(bestItem.x, SANDBOX.waterLevel + 0.1, bestItem.z, 12, [0x7dd3fc, 0xe0f2fe, 0xffffff], 2.4, 7.5, 0.9);
       }
       world.showTargetRing(bestItem.x, bestItem.z);
-      showHint('Đem thả vào thùng Xe Ben nhé! 🚚');
+      showHint('Đem thả vào Xe Chở Đồ Chơi nhé! 🧸🚚');
       updateActionUI();
       return;
     }
@@ -484,29 +575,32 @@ function triggerPrimaryAction() {
   releaseBucketLoad(toolPos);
 }
 
-function handleTruckScored(bedPos) {
-  world.dumpTruck.loadCount += 1;
-  world.dumpTruck.setSandLevel(world.dumpTruck.loadCount / world.dumpTruck.maxLoad);
+function handleTruckScored(truck, bedPos) {
+  truck.loadCount += 1;
+  if (truck.cargoType === 'sand') {
+    truck.setSandLevel(truck.loadCount / truck.maxLoad);
+  }
   updateTruckHUD();
-  playScoreNote(world.dumpTruck.loadCount);
+  playScoreNote(truck.loadCount);
   world.spawnParticles(bedPos.x, bedPos.y + 0.4, bedPos.z, 18, [0xfbbf24, 0x34d399, 0x60a5fa, 0xf472b6], 3.2, 6.2, 1.1);
 
-  if (world.dumpTruck.loadCount >= world.dumpTruck.maxLoad) {
-    world.dumpTruck.state = 'leaving';
-    world.dumpTruck.stateTimer = 0;
+  const truckName = truck.cargoType === 'toy' ? 'Xe Đồ Chơi 🧸' : 'Xe Chở Cát 🏖️';
+
+  if (truck.loadCount >= truck.maxLoad) {
+    truck.state = 'leaving';
+    truck.stateTimer = 0;
     playHonk();
     playFanfare();
     world.spawnConfetti(bedPos.x, bedPos.y + 1.1, bedPos.z, 54);
     showCheer();
-    // Spawn fresh toys so the sandbox always stays lively!
-    if (items.length < 8) {
+    if (truck.cargoType === 'toy' && items.length < 8) {
       spawnItems(6, true);
     }
     setTimeout(() => {
       updateTruckHUD();
     }, 2400);
   } else {
-    showHint(`Tuyệt! Xe Ben đã có ${world.dumpTruck.loadCount}/${world.dumpTruck.maxLoad} món! 🚚`);
+    showHint(`Tuyệt! ${truckName} đã có ${truck.loadCount}/${truck.maxLoad}! 🚚`);
   }
 }
 
@@ -543,7 +637,9 @@ btnAction.addEventListener('pointerdown', (e) => {
 btnHonk.addEventListener('click', () => {
   unlockAudio();
   playHonk();
-  world.dumpTruck.bounce = 0.2;
+  world.trucks.forEach((t) => {
+    t.bounce = 0.2;
+  });
   showHint('Bíp-Bíp! Xin chào Bé Mango! 📣');
 });
 
@@ -703,13 +799,15 @@ function endCanvasPointer(e, allowTap) {
       }
     }
 
-    // 2. Tap on the Dump Truck -> vehicle drives over to the truck and dumps its load!
-    const truckHits = raycaster.intersectObject(world.dumpTruck.root, true);
-    if (truckHits.length > 0) {
-      playHonk();
-      world.dumpTruck.bounce = 0.22;
-      startAutoDump({ force: true });
-      return;
+    // 2. Tap on either Dump Truck (Toy Truck or Sand Truck) -> vehicle drives over to THAT truck and dumps!
+    for (const truck of world.trucks) {
+      const truckHits = raycaster.intersectObject(truck.root, true);
+      if (truckHits.length > 0) {
+        playHonk();
+        truck.bounce = 0.22;
+        startAutoDump({ targetTruck: truck, force: true });
+        return;
+      }
     }
 
     // 3. Kid-friendly generous tap radius near a toy on sand/water (easy for little fingers on iPhone/iPad!)
@@ -764,7 +862,9 @@ window.addEventListener('keydown', (e) => {
     triggerPrimaryAction();
   } else if (e.code === 'KeyH') {
     playHonk();
-    world.dumpTruck.bounce = 0.2;
+    world.trucks.forEach((t) => {
+      t.bounce = 0.2;
+    });
   } else if (e.code === 'Digit1') {
     setMode('excavator');
   } else if (e.code === 'Digit2') {
@@ -852,8 +952,7 @@ function computeStandSpot(tx, tz, idealDist, avoidTruck = true) {
     const actualDist = Math.hypot(c.x - tx, c.z - tz);
     if (actualDist < idealDist - 0.85 || actualDist > idealDist + 0.9) continue;
 
-    const truckDist = Math.hypot(c.x - world.dumpTruck.homeX, c.z - world.dumpTruck.homeZ);
-    if (avoidTruck && truckDist < 2.95) continue;
+    if (avoidTruck && isNearAnyTruck(c.x, c.z, 2.95)) continue;
 
     const waterPenalty = isPointInWater(c.x, c.z, 0.1) ? 2.4 : 0;
     const travelDist = Math.hypot(c.x - vehicle.x, c.z - vehicle.z);
@@ -877,7 +976,7 @@ function findBestSandMound() {
   for (let x = -SANDBOX.halfW + 1.5; x <= SANDBOX.halfW - 1.5; x += 1.2) {
     for (let z = -SANDBOX.halfD + 1.5; z <= SANDBOX.halfD - 1.5; z += 1.2) {
       if (isPointInWater(x, z, 0.65)) continue;
-      if (Math.hypot(x - world.dumpTruck.homeX, z - world.dumpTruck.homeZ) < 3.1) continue;
+      if (isNearAnyTruck(x, z, 3.1)) continue;
       const h = world.getSandHeight(x, z);
       const dVeh = Math.hypot(x - vehicle.x, z - vehicle.z);
       // Prefer high mounds that are reasonably nearby (not directly under chassis)
@@ -925,6 +1024,7 @@ function startAutoSand({ chainDump = false, silentVoice = false } = {}) {
   autoPilot.standX = stand.x;
   autoPilot.standZ = stand.z;
   autoPilot.targetItem = null;
+  autoPilot.targetTruck = null;
   autoPilot.chainDump = chainDump;
   world.showTargetRing(spot.x, spot.z);
   updateQuickButtonsUI();
@@ -941,7 +1041,7 @@ function startAutoToy({ targetItem = null, chainDump = false, silentVoice = fals
     return;
   }
   if (heldItem) {
-    startAutoDump({ force: true });
+    startAutoDump({ targetTruck: world.toyTruck, force: true });
     return;
   }
   let target = targetItem && targetItem.state === 'ground' ? targetItem : findNearestGroundToy();
@@ -956,6 +1056,7 @@ function startAutoToy({ targetItem = null, chainDump = false, silentVoice = fals
   autoPilot.phase = 'drive';
   autoPilot.timer = 0;
   autoPilot.targetItem = target;
+  autoPilot.targetTruck = null;
   autoPilot.targetX = target.x;
   autoPilot.targetZ = target.z;
   autoPilot.standX = stand.x;
@@ -969,30 +1070,41 @@ function startAutoToy({ targetItem = null, chainDump = false, silentVoice = fals
   }
 }
 
-function startAutoDump({ force = false } = {}) {
+function startAutoDump({ targetTruck = null, force = false } = {}) {
   unlockAudio();
   if (!force && (autoPilot.kind === 'dump' || autoPilot.chainDump)) {
     cancelAutoPilot();
     return;
   }
-  const hasLoad = Boolean(heldItem) || vehicle.sandFill > 0.2;
-  showHint('Xe đang chạy tới xe tải để đổ hàng! 🚚');
-  speakVietnamese('Đem đổ vào xe tải thôi!');
+  const hasToy = Boolean(heldItem);
+  const hasSand = vehicle.sandFill > 0.2;
+  const hasLoad = hasToy || hasSand;
+
   if (!hasLoad) {
-    if (vehicle.mode === 'excavator') {
+    showHint('Đem đổ vào xe tải thôi! 🚚');
+    speakVietnamese('Đem đổ vào xe tải thôi!');
+    if (targetTruck && targetTruck.cargoType === 'toy') {
+      startAutoToy({ chainDump: true, silentVoice: true });
+    } else if (targetTruck && targetTruck.cargoType === 'sand') {
+      startAutoSand({ chainDump: true, silentVoice: true });
+    } else if (vehicle.mode === 'excavator') {
       startAutoSand({ chainDump: true, silentVoice: true });
     } else {
       startAutoToy({ chainDump: true, silentVoice: true });
     }
     return;
   }
-  const bedPos = world.dumpTruck.getBedWorldPos();
+
+  // Pick matching truck automatically if none explicitly tapped
+  const chosenTruck = targetTruck || (hasToy ? world.toyTruck : world.sandTruck);
+  const bedPos = chosenTruck.getBedWorldPos();
   const idealDist = vehicle.mode === 'crane' ? 3.65 : 3.35;
   const stand = computeStandSpot(bedPos.x, bedPos.z, idealDist, true);
   autoPilot.kind = 'dump';
   autoPilot.phase = 'drive';
   autoPilot.timer = 0;
   autoPilot.targetItem = null;
+  autoPilot.targetTruck = chosenTruck;
   autoPilot.targetX = bedPos.x;
   autoPilot.targetZ = bedPos.z;
   autoPilot.standX = stand.x;
@@ -1000,6 +1112,9 @@ function startAutoDump({ force = false } = {}) {
   autoPilot.chainDump = false;
   world.showTargetRing(bedPos.x, bedPos.z);
   updateQuickButtonsUI();
+  const destLabel = chosenTruck.cargoType === 'toy' ? 'Xe Đồ Chơi 🧸' : 'Xe Chở Cát 🏖️';
+  showHint(`Xe đang chạy tới ${destLabel} để đổ hàng! 🚚`);
+  speakVietnamese('Đem đổ vào xe tải thôi!');
 }
 
 if (btnAutoSand) btnAutoSand.addEventListener('click', () => startAutoSand());
@@ -1012,22 +1127,25 @@ function stepAutoPilot(dt, toolPos) {
 
   autoPilot.timer += dt;
 
-  // Drive cleanly to waypoint (wx, wz) with obstacle avoidance around the parked dump truck,
+  // Drive cleanly to waypoint (wx, wz) with obstacle avoidance around BOTH parked trucks,
   // while simultaneously aiming turret toward (aimX, aimZ) and holding arm safely lifted!
   const driveToSpot = (wx, wz, aimX, aimZ, desiredBoom, desiredStick) => {
     let dx = wx - vehicle.x;
     let dz = wz - vehicle.z;
     const distToSpot = Math.hypot(dx, dz);
 
-    // Gentle steering repulsion if the parked dump truck lies directly in front of the path
-    if (world.dumpTruck.state === 'parked' && distToSpot > 1.2) {
-      const tx = vehicle.x - world.dumpTruck.homeX;
-      const tz = vehicle.z - world.dumpTruck.homeZ;
-      const tDist = Math.hypot(tx, tz);
-      if (tDist < 3.4 && tDist > 0.01) {
-        const push = (3.4 - tDist) * 1.4;
-        dx += (tx / tDist) * push;
-        dz += (tz / tDist) * push;
+    // Gentle steering repulsion around any parked truck along the path
+    if (distToSpot > 1.2) {
+      for (const t of world.trucks) {
+        if (t.state !== 'parked') continue;
+        const tx = vehicle.x - t.homeX;
+        const tz = vehicle.z - t.homeZ;
+        const tDist = Math.hypot(tx, tz);
+        if (tDist < 3.4 && tDist > 0.01) {
+          const push = (3.4 - tDist) * 1.4;
+          dx += (tx / tDist) * push;
+          dz += (tz / tDist) * push;
+        }
       }
     }
 
@@ -1269,7 +1387,8 @@ function stepAutoPilot(dt, toolPos) {
   // 3) AUTO DRIVE TO DUMP TRUCK & DUMP
   // ----------------------------------------------------------------
   if (autoPilot.kind === 'dump') {
-    if (world.dumpTruck.state !== 'parked') {
+    const targetTruck = autoPilot.targetTruck || (heldItem ? world.toyTruck : world.sandTruck);
+    if (targetTruck.state !== 'parked') {
       if (vehicle.mode === 'excavator') {
         out.armY = THREE.MathUtils.clamp((0.86 - vehicle.boomAngle) * 2.5, -1, 1);
       } else {
@@ -1278,7 +1397,7 @@ function stepAutoPilot(dt, toolPos) {
       return out;
     }
 
-    const bedPos = world.dumpTruck.getBedWorldPos();
+    const bedPos = targetTruck.getBedWorldPos();
 
     if (autoPilot.phase === 'drive') {
       const desiredBoom = vehicle.mode === 'excavator' ? 0.86 : 0.92;
@@ -1420,20 +1539,22 @@ function animate() {
     vehicle.velForward *= -0.15;
   }
 
-  // Gentle collision with parked dump truck
-  const distTruck = Math.hypot(clampedX - world.dumpTruck.homeX, clampedZ - world.dumpTruck.homeZ);
-  if (world.dumpTruck.state === 'parked' && distTruck < 2.65) {
-    const pushAngle = Math.atan2(clampedZ - world.dumpTruck.homeZ, clampedX - world.dumpTruck.homeX);
-    vehicle.x = world.dumpTruck.homeX + Math.cos(pushAngle) * 2.65;
-    vehicle.z = world.dumpTruck.homeZ + Math.sin(pushAngle) * 2.65;
-    if (Math.abs(vehicle.velForward) > 1.0) {
-      vehicle.kickSuspension(-0.2);
-      world.dumpTruck.bounce = Math.max(world.dumpTruck.bounce, 0.1);
+  // Gentle collision with both parked trucks (Toy Truck & Sand Truck)
+  vehicle.x = clampedX;
+  vehicle.z = clampedZ;
+  for (const t of world.trucks) {
+    if (t.state !== 'parked') continue;
+    const distTruck = Math.hypot(vehicle.x - t.homeX, vehicle.z - t.homeZ);
+    if (distTruck < 2.65) {
+      const pushAngle = Math.atan2(vehicle.z - t.homeZ, vehicle.x - t.homeX);
+      vehicle.x = t.homeX + Math.cos(pushAngle) * 2.65;
+      vehicle.z = t.homeZ + Math.sin(pushAngle) * 2.65;
+      if (Math.abs(vehicle.velForward) > 1.0) {
+        vehicle.kickSuspension(-0.2);
+        t.bounce = Math.max(t.bounce, 0.1);
+      }
+      vehicle.velForward *= 0.2;
     }
-    vehicle.velForward *= 0.2;
-  } else {
-    vehicle.x = clampedX;
-    vehicle.z = clampedZ;
   }
 
   // Animate rubber tracks, imprint twin sand ruts & spawn dust/water wakes
@@ -1619,17 +1740,14 @@ function animate() {
       bucketSpinTurnAngle >= Math.PI * 0.72 &&
       bucketSpinTurnAngle <= Math.PI * 1.48;
 
-    // 1. Physically dump sand/toy when spinning upside-down above sand or over dump truck
+    // 1. Physically dump sand/toy when spinning upside-down above sand or over either truck
     if (
       isSpinningInverted &&
       !bucketSpinDumped &&
       !bucketSpinStartedEmptyLow &&
       (Boolean(heldItem) || vehicle.sandFill > 0.2)
     ) {
-      const bedPos = world.dumpTruck.getBedWorldPos();
-      const nearTruck =
-        world.dumpTruck.state === 'parked' &&
-        Math.hypot(toolPos.x - bedPos.x, toolPos.z - bedPos.z) < 2.95;
+      const nearTruck = Boolean(findNearestParkedTruck(toolPos.x, toolPos.z, 2.95));
       if (nearTruck || toolPos.y > toolSandY + 0.48) {
         releaseBucketLoad(toolPos);
         bucketSpinDumped = true;
@@ -1701,7 +1819,6 @@ function animate() {
   }
 
   // Full 3D rigid-body physics for toys: gravity, slope rolling, water buoyancy/drag, vehicle & toy collisions
-  const truckBedPos = world.dumpTruck.getBedWorldPos();
   const toyBoundX = SANDBOX.halfW - 0.55;
   const toyBoundZ = SANDBOX.halfD - 0.55;
 
@@ -1750,19 +1867,36 @@ function animate() {
     it.y += it.vy * dt;
     it.z += it.vz * dt;
 
-    // 3. Catch airborne toys tossed cleanly into the parked dump truck bed!
-    if (
-      world.dumpTruck.state === 'parked' &&
-      it.y > truckBedPos.y - 0.25 &&
-      it.y < truckBedPos.y + 1.15 &&
-      Math.hypot(it.x - truckBedPos.x, it.z - truckBedPos.z) < 1.35
-    ) {
-      scene.remove(it.mesh);
-      items.splice(i, 1);
-      world.dumpTruck.addCargoVisual(it.mesh);
-      handleTruckScored(truckBedPos);
-      continue;
+    // 3. Catch airborne toys in Toy Truck (score!) or reject in Sand Truck (error alert!)
+    let caughtInTruck = false;
+    for (const truck of world.trucks) {
+      if (truck.state !== 'parked') continue;
+      const bp = truck.getBedWorldPos();
+      if (
+        it.y > bp.y - 0.25 &&
+        it.y < bp.y + 1.15 &&
+        Math.hypot(it.x - bp.x, it.z - bp.z) < 1.35
+      ) {
+        if (truck.cargoType === 'toy') {
+          scene.remove(it.mesh);
+          items.splice(i, 1);
+          truck.addCargoVisual(it.mesh);
+          handleTruckScored(truck, bp);
+          caughtInTruck = true;
+        } else {
+          // Reject toy landing in Sand Truck!
+          showWrongCargoError(truck);
+          const outA = Math.atan2(it.z - truck.homeZ, it.x - truck.homeX);
+          it.x = truck.homeX + Math.cos(outA) * 2.3;
+          it.z = truck.homeZ + Math.sin(outA) * 2.3;
+          it.vx = Math.cos(outA) * 2.4;
+          it.vy = 1.8;
+          it.vz = Math.sin(outA) * 2.4;
+        }
+        break;
+      }
     }
+    if (caughtInTruck) continue;
 
     // 4. Sand floor collision + slope rolling + rolling friction
     const curSandY = world.getSandHeight(it.x, it.z);
@@ -1817,16 +1951,18 @@ function animate() {
       it.vy = Math.max(it.vy, 0.9);
     }
 
-    // 6. Parked dump truck side collision (keeps ground toys from clipping inside truck wheels)
-    if (world.dumpTruck.state === 'parked') {
-      const tdx = it.x - world.dumpTruck.homeX;
-      const tdz = it.z - world.dumpTruck.homeZ;
+    // 6. Parked trucks side collision (keeps ground toys from clipping inside wheels)
+    for (const truck of world.trucks) {
+      if (truck.state !== 'parked') continue;
+      const bp = truck.getBedWorldPos();
+      const tdx = it.x - truck.homeX;
+      const tdz = it.z - truck.homeZ;
       const tDist = Math.hypot(tdx, tdz);
-      if (tDist > 0.001 && tDist < 1.95 && it.y < truckBedPos.y - 0.1) {
+      if (tDist > 0.001 && tDist < 1.95 && it.y < bp.y - 0.1) {
         const nx = tdx / tDist;
         const nz = tdz / tDist;
-        it.x = world.dumpTruck.homeX + nx * 1.95;
-        it.z = world.dumpTruck.homeZ + nz * 1.95;
+        it.x = truck.homeX + nx * 1.95;
+        it.z = truck.homeZ + nz * 1.95;
         it.vx = nx * 1.2;
         it.vz = nz * 1.2;
       }
@@ -1919,8 +2055,10 @@ function animate() {
     }
   }
 
-  // Update dump truck & sandbox world
-  world.dumpTruck.update(dt, elapsed);
+  // Update both trucks & sandbox world
+  for (const truck of world.trucks) {
+    truck.update(dt, elapsed);
+  }
   world.updateWorld(dt, elapsed);
 
   // Smooth Camera Rig

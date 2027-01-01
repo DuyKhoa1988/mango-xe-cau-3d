@@ -488,8 +488,38 @@ export function createSandboxWorld(scene) {
     scene.add(cg);
   }
 
-  // Dump Truck (Xe Ben) parked near the left-back corner
-  const dumpTruck = buildDumpTruck(scene);
+  // Two dedicated Dump Trucks: one for Toys (left-back) and one for Sand (back-right)
+  const toyTruck = buildDumpTruck(scene, {
+    cargoType: 'toy',
+    label: '🧸 ĐỒ CHƠI',
+    badgeBg: '#e0f2fe',
+    badgeBorder: '#0284c7',
+    badgeText: '#0369a1',
+    homeX: -5.3,
+    homeZ: -3.65,
+    homeRot: -Math.PI * 0.14,
+    leaveDir: -1,
+    colors: [0xef4444, 0x3b82f6, 0xec4899, 0x8b5cf6, 0x10b981],
+    cabColor: 0xfef08a,
+    haloColor: 0x38bdf8,
+  });
+
+  const sandTruck = buildDumpTruck(scene, {
+    cargoType: 'sand',
+    label: '🏖️ CHỞ CÁT',
+    badgeBg: '#fef3c7',
+    badgeBorder: '#d97706',
+    badgeText: '#92400e',
+    homeX: 1.55,
+    homeZ: -4.15,
+    homeRot: Math.PI * 0.12,
+    leaveDir: 1,
+    colors: [0xf59e0b, 0xf97316, 0xeab308],
+    cabColor: 0xfffbeb,
+    haloColor: 0xfbbf24,
+  });
+
+  const trucks = [toyTruck, sandTruck];
 
   // Particle Pool (sand, water splashes, dust, confetti)
   const particlePool = createParticleSystem(scene);
@@ -592,7 +622,10 @@ export function createSandboxWorld(scene) {
   return {
     sandMesh,
     waterMesh,
-    dumpTruck,
+    dumpTruck: toyTruck,
+    toyTruck,
+    sandTruck,
+    trucks,
     getSandHeight,
     getSandSlope,
     deformSand,
@@ -761,22 +794,26 @@ function buildSiteSign(scene, x, z) {
   scene.add(g);
 }
 
-function buildDumpTruck(scene) {
+function buildDumpTruck(scene, cfg = {}) {
   const root = new THREE.Group();
-  const homeX = -5.15;
-  const homeZ = -3.65;
-  const homeRot = -Math.PI * 0.14;
+  const cargoType = cfg.cargoType || 'toy';
+  const homeX = cfg.homeX ?? -5.3;
+  const homeZ = cfg.homeZ ?? -3.65;
+  const homeRot = cfg.homeRot ?? -Math.PI * 0.14;
+  const leaveDir = cfg.leaveDir ?? -1;
+  const palette = cfg.colors || TRUCK_COLORS;
+  const haloHex = cfg.haloColor ?? 0xfbbf24;
   root.position.set(homeX, 0.16, homeZ);
   root.rotation.y = homeRot;
 
   let colorIdx = 0;
   const bodyMat = new THREE.MeshStandardMaterial({
-    color: TRUCK_COLORS[0],
+    color: palette[0],
     roughness: 0.35,
     metalness: 0.1,
   });
   const cabMat = new THREE.MeshStandardMaterial({
-    color: 0xfef08a,
+    color: cfg.cabColor ?? 0xfef08a,
     roughness: 0.32,
     metalness: 0.08,
   });
@@ -799,6 +836,35 @@ function buildDumpTruck(scene) {
   const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.16, 1.72), cabMat);
   cabRoof.position.set(1.2, 1.8, 0);
   root.add(cabRoof);
+
+  // Clear floating cargo badge above cab so bé Mango knows which truck carries Toys vs Sand!
+  if (cfg.label) {
+    const badgeCanvas = document.createElement('canvas');
+    badgeCanvas.width = 320;
+    badgeCanvas.height = 104;
+    const bctx = badgeCanvas.getContext('2d');
+    bctx.fillStyle = cfg.badgeBg || '#fffbeb';
+    bctx.beginPath();
+    bctx.roundRect(6, 6, 308, 92, 26);
+    bctx.fill();
+    bctx.strokeStyle = cfg.badgeBorder || '#f59e0b';
+    bctx.lineWidth = 10;
+    bctx.stroke();
+    bctx.fillStyle = cfg.badgeText || '#92400e';
+    bctx.font = '900 42px Nunito, system-ui, sans-serif';
+    bctx.textAlign = 'center';
+    bctx.textBaseline = 'middle';
+    bctx.fillText(cfg.label, 160, 54);
+    const badgeTex = new THREE.CanvasTexture(badgeCanvas);
+    badgeTex.colorSpace = THREE.SRGBColorSpace;
+    const badgeSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: badgeTex, transparent: true, depthTest: false })
+    );
+    badgeSprite.scale.set(2.3, 0.75, 1);
+    badgeSprite.position.set(0.35, 2.75, 0);
+    badgeSprite.renderOrder = 5;
+    root.add(badgeSprite);
+  }
 
   const windshield = new THREE.Mesh(
     new THREE.BoxGeometry(0.1, 0.58, 1.38),
@@ -850,7 +916,7 @@ function buildDumpTruck(scene) {
   bedTail.castShadow = true;
   bedPivot.add(bedTail);
 
-  // Sand fill inside truck bed (scales up as player dumps!)
+  // Sand fill inside truck bed (scales up as player dumps sand!)
   const bedSand = new THREE.Mesh(
     new THREE.SphereGeometry(0.95, 14, 10),
     new THREE.MeshStandardMaterial({ color: 0xf6cf7c, roughness: 0.94 })
@@ -864,7 +930,7 @@ function buildDumpTruck(scene) {
   const dropZoneRing = new THREE.Mesh(
     new THREE.RingGeometry(1.38, 1.62, 32),
     new THREE.MeshBasicMaterial({
-      color: 0xfbbf24,
+      color: haloHex,
       transparent: true,
       opacity: 0.55,
       side: THREE.DoubleSide,
@@ -906,6 +972,7 @@ function buildDumpTruck(scene) {
   const worldBedPos = new THREE.Vector3();
 
   return {
+    cargoType,
     root,
     bedPivot,
     bedSand,
@@ -919,8 +986,13 @@ function buildDumpTruck(scene) {
     state: 'parked', // 'parked' | 'leaving' | 'returning'
     stateTimer: 0,
     bounce: 0,
+    errorShake: 0,
     loadCount: 0,
     maxLoad: 5,
+    triggerErrorShake() {
+      this.errorShake = 0.75;
+      this.bounce = 0.16;
+    },
     setSandLevel(ratio) {
       if (ratio <= 0.02) {
         bedSand.visible = false;
@@ -932,8 +1004,8 @@ function buildDumpTruck(scene) {
       }
     },
     cycleColor() {
-      colorIdx = (colorIdx + 1) % TRUCK_COLORS.length;
-      bodyMat.color.setHex(TRUCK_COLORS[colorIdx]);
+      colorIdx = (colorIdx + 1) % palette.length;
+      bodyMat.color.setHex(palette[colorIdx]);
     },
     getBedWorldPos() {
       bedPivot.localToWorld(worldBedPos.set(1.0, 0.55, 0));
@@ -955,13 +1027,26 @@ function buildDumpTruck(scene) {
       this.bounce = 0.18;
     },
     update(dt, elapsed) {
-      // Gentle drop halo pulse when parked
+      // Gentle drop halo pulse when parked (flashes red on wrong cargo!)
       const showHalo = this.state === 'parked';
       dropZoneRing.visible = showHalo;
       if (showHalo) {
         const pulse = 1 + Math.sin(elapsed * 3.8) * 0.05;
         dropZoneRing.scale.set(pulse, pulse, 1);
-        dropZoneRing.material.opacity = 0.38 + Math.sin(elapsed * 3.8) * 0.16;
+        if (this.errorShake > 0) {
+          dropZoneRing.material.color.setHex(0xef4444);
+          dropZoneRing.material.opacity = 0.85;
+        } else {
+          dropZoneRing.material.color.setHex(haloHex);
+          dropZoneRing.material.opacity = 0.38 + Math.sin(elapsed * 3.8) * 0.16;
+        }
+      }
+
+      if (this.errorShake > 0) {
+        this.errorShake = Math.max(0, this.errorShake - dt);
+        root.rotation.y = homeRot + Math.sin(this.errorShake * Math.PI * 10) * 0.16;
+      } else {
+        root.rotation.y = homeRot;
       }
 
       if (this.bounce > 0) {
@@ -973,22 +1058,25 @@ function buildDumpTruck(scene) {
 
       if (this.state === 'leaving') {
         this.stateTimer += dt;
-        // Brief tip-up cheer then drive off left
         if (this.stateTimer < 0.75) {
           bedPivot.rotation.z = THREE.MathUtils.lerp(bedPivot.rotation.z, 0.52, dt * 6);
         } else {
           bedPivot.rotation.z = THREE.MathUtils.lerp(bedPivot.rotation.z, 0, dt * 5);
-          root.position.x -= Math.cos(homeRot) * 7.8 * dt;
-          root.position.z += Math.sin(homeRot) * 7.8 * dt;
+          root.position.x += leaveDir * Math.cos(homeRot) * 7.8 * dt;
+          root.position.z -= leaveDir * Math.sin(homeRot) * 7.8 * dt;
           wheels.forEach((w) => {
-            w.rotation.z += 7.5 * dt;
+            w.rotation.z -= leaveDir * 7.5 * dt;
           });
         }
         if (this.stateTimer > 2.2) {
           this.clearCargo();
           this.cycleColor();
           this.loadCount = 0;
-          root.position.set(homeX - Math.cos(homeRot) * 11.5, 0.16, homeZ + Math.sin(homeRot) * 11.5);
+          root.position.set(
+            homeX + leaveDir * Math.cos(homeRot) * 11.5,
+            0.16,
+            homeZ - leaveDir * Math.sin(homeRot) * 11.5
+          );
           this.state = 'returning';
           this.stateTimer = 0;
         }
@@ -997,7 +1085,7 @@ function buildDumpTruck(scene) {
         root.position.x = THREE.MathUtils.lerp(root.position.x, homeX, dt * 2.8);
         root.position.z = THREE.MathUtils.lerp(root.position.z, homeZ, dt * 2.8);
         wheels.forEach((w) => {
-          w.rotation.z -= 6.0 * dt;
+          w.rotation.z += leaveDir * 6.0 * dt;
         });
         if (Math.hypot(root.position.x - homeX, root.position.z - homeZ) < 0.08) {
           root.position.set(homeX, 0.16, homeZ);
