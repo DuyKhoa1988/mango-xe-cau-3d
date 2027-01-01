@@ -675,37 +675,69 @@ function endCanvasPointer(e, allowTap) {
   }
 
   if (allowTap && remaining === 0 && !pinchUsed && camDragMoved < 10) {
-    // Quick tap on water or dump truck!
     ndc.x = (e.clientX / window.innerWidth) * 2 - 1;
     ndc.y = -(e.clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(ndc, camera);
+
+    // 1. Tap directly on a toy -> vehicle drives right to THAT toy and scoops it!
+    const groundItems = items.filter((it) => it.state === 'ground');
+    if (groundItems.length > 0) {
+      const toyHits = raycaster.intersectObjects(
+        groundItems.map((it) => it.mesh),
+        true
+      );
+      if (toyHits.length > 0) {
+        let hitObj = toyHits[0].object;
+        const tappedToy = groundItems.find((it) => {
+          let cur = hitObj;
+          while (cur) {
+            if (cur === it.mesh) return true;
+            cur = cur.parent;
+          }
+          return false;
+        });
+        if (tappedToy) {
+          startAutoToy({ targetItem: tappedToy });
+          return;
+        }
+      }
+    }
+
+    // 2. Tap on the Dump Truck -> vehicle drives over to the truck and dumps its load!
     const truckHits = raycaster.intersectObject(world.dumpTruck.root, true);
     if (truckHits.length > 0) {
       playHonk();
-      world.dumpTruck.bounce = 0.24;
-      if (world.dumpTruck.loadCount > 0 && world.dumpTruck.state === 'parked') {
-        world.dumpTruck.state = 'leaving';
-        world.dumpTruck.stateTimer = 0;
-        playFanfare();
-        const bp = world.dumpTruck.getBedWorldPos();
-        world.spawnConfetti(bp.x, bp.y + 1, bp.z, 40);
-        showCheer();
-      }
+      world.dumpTruck.bounce = 0.22;
+      startAutoDump({ force: true });
       return;
     }
-    const waterHits = raycaster.intersectObject(world.waterMesh, false);
-    if (waterHits.length > 0) {
-      const p = waterHits[0].point;
-      if (isPointInWater(p.x, p.z)) {
+
+    // 3. Kid-friendly generous tap radius near a toy on sand/water (easy for little fingers on iPhone/iPad!)
+    const surfaceHits = raycaster.intersectObjects([world.waterMesh, world.sandMesh], false);
+    if (surfaceHits.length > 0) {
+      const p = surfaceHits[0].point;
+      let nearToy = null;
+      let nearDist = 0.95;
+      for (const it of groundItems) {
+        const d = Math.hypot(it.x - p.x, it.z - p.z);
+        if (d < nearDist) {
+          nearDist = d;
+          nearToy = it;
+        }
+      }
+      if (nearToy) {
+        startAutoToy({ targetItem: nearToy });
+        return;
+      }
+
+      if (surfaceHits[0].object === world.waterMesh && isPointInWater(p.x, p.z)) {
         playWaterSplash(0.8);
         world.spawnRipple(p.x, p.z, 2.6);
         world.spawnParticles(p.x, SANDBOX.waterLevel + 0.06, p.z, 12, [0x38bdf8, 0xbae6fd, 0xffffff], 2.4, 7.6, 0.9);
+        return;
       }
-      return;
-    }
-    const sandHits = raycaster.intersectObject(world.sandMesh, false);
-    if (sandHits.length > 0) {
-      world.showTargetRing(sandHits[0].point.x, sandHits[0].point.z);
+
+      world.showTargetRing(p.x, p.z);
     }
   }
 }
@@ -902,17 +934,17 @@ function startAutoSand({ chainDump = false, silentVoice = false } = {}) {
   }
 }
 
-function startAutoToy({ chainDump = false, silentVoice = false } = {}) {
+function startAutoToy({ targetItem = null, chainDump = false, silentVoice = false } = {}) {
   unlockAudio();
-  if (autoPilot.kind === 'toy' && !chainDump && !autoPilot.chainDump) {
+  if (!targetItem && autoPilot.kind === 'toy' && !chainDump && !autoPilot.chainDump) {
     cancelAutoPilot();
     return;
   }
   if (heldItem) {
-    startAutoDump();
+    startAutoDump({ force: true });
     return;
   }
-  let target = findNearestGroundToy();
+  let target = targetItem && targetItem.state === 'ground' ? targetItem : findNearestGroundToy();
   if (!target) {
     spawnItems(5, true);
     target = findNearestGroundToy();
@@ -937,9 +969,9 @@ function startAutoToy({ chainDump = false, silentVoice = false } = {}) {
   }
 }
 
-function startAutoDump() {
+function startAutoDump({ force = false } = {}) {
   unlockAudio();
-  if (autoPilot.kind === 'dump' || autoPilot.chainDump) {
+  if (!force && (autoPilot.kind === 'dump' || autoPilot.chainDump)) {
     cancelAutoPilot();
     return;
   }
