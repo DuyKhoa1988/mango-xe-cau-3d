@@ -835,7 +835,14 @@ function endCanvasPointer(e, allowTap) {
         return;
       }
 
-      world.showTargetRing(p.x, p.z);
+      // 4. Tap directly on dry sand -> excavator drives over and scoops sand right at that spot!
+      const tapX = THREE.MathUtils.clamp(p.x, -SANDBOX.halfW + 0.85, SANDBOX.halfW - 0.85);
+      const tapZ = THREE.MathUtils.clamp(p.z, -SANDBOX.halfD + 0.85, SANDBOX.halfD - 0.85);
+      if (!isPointInWater(tapX, tapZ, 0.15) && !isNearAnyTruck(tapX, tapZ, 2.2)) {
+        startAutoSand({ targetSpot: { x: tapX, z: tapZ } });
+      } else {
+        world.showTargetRing(p.x, p.z);
+      }
     }
   }
 }
@@ -1005,16 +1012,21 @@ function findNearestGroundToy() {
   return best;
 }
 
-function startAutoSand({ chainDump = false, silentVoice = false } = {}) {
+function startAutoSand({ targetSpot = null, chainDump = false, silentVoice = false } = {}) {
   unlockAudio();
-  if (autoPilot.kind === 'sand' && !chainDump && !autoPilot.chainDump) {
+  if (!targetSpot && autoPilot.kind === 'sand' && !chainDump && !autoPilot.chainDump) {
     cancelAutoPilot();
     return;
   }
   if (vehicle.mode !== 'excavator') {
     setMode('excavator');
   }
-  const spot = findBestSandMound();
+  const spot = targetSpot
+    ? {
+        x: THREE.MathUtils.clamp(targetSpot.x, -SANDBOX.halfW + 0.85, SANDBOX.halfW - 0.85),
+        z: THREE.MathUtils.clamp(targetSpot.z, -SANDBOX.halfD + 0.85, SANDBOX.halfD - 0.85),
+      }
+    : findBestSandMound();
   const stand = computeStandSpot(spot.x, spot.z, 3.25, true);
   autoPilot.kind = 'sand';
   autoPilot.phase = 'drive';
@@ -1026,10 +1038,11 @@ function startAutoSand({ chainDump = false, silentVoice = false } = {}) {
   autoPilot.targetItem = null;
   autoPilot.targetTruck = null;
   autoPilot.chainDump = chainDump;
+  shownScoopFullHint = false;
   world.showTargetRing(spot.x, spot.z);
   updateQuickButtonsUI();
   if (!silentVoice) {
-    showHint('Xe đang chạy tới đống cát để múc nhé! ⛏️');
+    showHint('Xe đang chạy tới chỗ cát đó để múc nhé! ⛏️');
     speakVietnamese('Xe đang tự múc cát nhé Bé Mango!');
   }
 }
@@ -1219,7 +1232,7 @@ function stepAutoPilot(dt, toolPos) {
       out.reach = THREE.MathUtils.clamp(-(targetStick - vehicle.stickAngle) * 2.6, -1, 1);
       out.armY = -1.0; // lower bucket physically into the sand mound!
 
-      if (vehicle.sandFill >= 0.92 || autoPilot.timer > 2.8) {
+      if ((autoPilot.timer > 0.9 && vehicle.sandFill >= 0.92) || autoPilot.timer > 2.8) {
         autoPilot.phase = 'lift';
         autoPilot.timer = 0;
       }
