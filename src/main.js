@@ -798,20 +798,66 @@ function cancelAutoPilot(silent = false) {
   }
 }
 
-function findDrySandSpot() {
-  const curYaw = vehicle.heading + vehicle.turretAngle;
-  const candidateAngles = [0, 0.55, -0.55, 1.15, -1.15, 2.0, -2.0, Math.PI];
-  for (const offset of candidateAngles) {
-    const yaw = curYaw + offset;
-    const tx = vehicle.x + Math.cos(yaw) * 3.35;
-    const tz = vehicle.z - Math.sin(yaw) * 3.35;
-    const inBounds = Math.abs(tx) < SANDBOX.halfW - 1.1 && Math.abs(tz) < SANDBOX.halfD - 1.1;
-    const nearTruck = Math.hypot(tx - world.dumpTruck.homeX, tz - world.dumpTruck.homeZ) < 2.8;
-    if (inBounds && !nearTruck && !isPointInWater(tx, tz, 0.45)) {
-      return { x: tx, z: tz };
+function clampToDriveBounds(x, z, margin = 1.75) {
+  return {
+    x: THREE.MathUtils.clamp(x, -SANDBOX.halfW + margin, SANDBOX.halfW - margin),
+    z: THREE.MathUtils.clamp(z, -SANDBOX.halfD + margin, SANDBOX.halfD - margin),
+  };
+}
+
+// Compute a valid vehicle parking spot at ideal arm reach from (tx, tz)
+function computeStandSpot(tx, tz, idealDist, avoidTruck = true) {
+  const baseAngle = Math.atan2(vehicle.z - tz, vehicle.x - tx);
+  const offsets = [0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4, 2.0, -2.0, Math.PI];
+  let best = null;
+  let bestScore = Infinity;
+
+  for (const off of offsets) {
+    const a = baseAngle + off;
+    const rawX = tx + Math.cos(a) * idealDist;
+    const rawZ = tz + Math.sin(a) * idealDist;
+    const c = clampToDriveBounds(rawX, rawZ, 1.7);
+    const actualDist = Math.hypot(c.x - tx, c.z - tz);
+    if (actualDist < idealDist - 0.85 || actualDist > idealDist + 0.9) continue;
+
+    const truckDist = Math.hypot(c.x - world.dumpTruck.homeX, c.z - world.dumpTruck.homeZ);
+    if (avoidTruck && truckDist < 2.95) continue;
+
+    const waterPenalty = isPointInWater(c.x, c.z, 0.1) ? 2.4 : 0;
+    const travelDist = Math.hypot(c.x - vehicle.x, c.z - vehicle.z);
+    const score = travelDist + waterPenalty + Math.abs(actualDist - idealDist) * 2.5;
+    if (score < bestScore) {
+      bestScore = score;
+      best = c;
     }
   }
-  return { x: -1.6, z: 2.1 };
+
+  if (best) return best;
+  // Fallback toward center of sandbox
+  const toCenter = Math.atan2(-tz, -tx);
+  return clampToDriveBounds(tx + Math.cos(toCenter) * idealDist, tz + Math.sin(toCenter) * idealDist, 1.7);
+}
+
+// Find a genuine dry sand mound in the sandbox to drive to and dig
+function findBestSandMound() {
+  let best = null;
+  let bestScore = -Infinity;
+  for (let x = -SANDBOX.halfW + 1.5; x <= SANDBOX.halfW - 1.5; x += 1.2) {
+    for (let z = -SANDBOX.halfD + 1.5; z <= SANDBOX.halfD - 1.5; z += 1.2) {
+      if (isPointInWater(x, z, 0.65)) continue;
+      if (Math.hypot(x - world.dumpTruck.homeX, z - world.dumpTruck.homeZ) < 3.1) continue;
+      const h = world.getSandHeight(x, z);
+      const dVeh = Math.hypot(x - vehicle.x, z - vehicle.z);
+      // Prefer high mounds that are reasonably nearby (not directly under chassis)
+      const tooClosePenalty = dVeh < 2.2 ? 0.5 : 0;
+      const score = h * 3.5 - dVeh * 0.12 - tooClosePenalty;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { x, z };
+      }
+    }
+  }
+  return best || { x: -1.8, z: 2.3 };
 }
 
 function findNearestGroundToy() {
@@ -837,18 +883,21 @@ function startAutoSand({ chainDump = false, silentVoice = false } = {}) {
   if (vehicle.mode !== 'excavator') {
     setMode('excavator');
   }
-  const spot = findDrySandSpot();
+  const spot = findBestSandMound();
+  const stand = computeStandSpot(spot.x, spot.z, 3.25, true);
   autoPilot.kind = 'sand';
-  autoPilot.phase = 'approach';
+  autoPilot.phase = 'drive';
   autoPilot.timer = 0;
   autoPilot.targetX = spot.x;
   autoPilot.targetZ = spot.z;
+  autoPilot.standX = stand.x;
+  autoPilot.standZ = stand.z;
   autoPilot.targetItem = null;
   autoPilot.chainDump = chainDump;
   world.showTargetRing(spot.x, spot.z);
   updateQuickButtonsUI();
   if (!silentVoice) {
-    showHint('Xe đang tự múc cát nhé Bé Mango! ⛏️');
+    showHint('Xe đang chạy tới đống cát để múc nhé! ⛏️');
     speakVietnamese('Xe đang tự múc cát nhé Bé Mango!');
   }
 }
@@ -869,17 +918,21 @@ function startAutoToy({ chainDump = false, silentVoice = false } = {}) {
     target = findNearestGroundToy();
   }
   if (!target) return;
+  const idealDist = vehicle.mode === 'crane' ? 3.55 : 3.2;
+  const stand = computeStandSpot(target.x, target.z, idealDist, true);
   autoPilot.kind = 'toy';
-  autoPilot.phase = 'approach';
+  autoPilot.phase = 'drive';
   autoPilot.timer = 0;
   autoPilot.targetItem = target;
   autoPilot.targetX = target.x;
   autoPilot.targetZ = target.z;
+  autoPilot.standX = stand.x;
+  autoPilot.standZ = stand.z;
   autoPilot.chainDump = chainDump;
   world.showTargetRing(target.x, target.z);
   updateQuickButtonsUI();
   if (!silentVoice) {
-    showHint('Xe đi múc đồ chơi nào! 🧸');
+    showHint('Xe đang chạy tới đồ chơi để múc nào! 🧸');
     speakVietnamese('Xe đi múc đồ chơi nào!');
   }
 }
@@ -891,7 +944,7 @@ function startAutoDump() {
     return;
   }
   const hasLoad = Boolean(heldItem) || vehicle.sandFill > 0.2;
-  showHint('Đem đổ vào xe tải thôi! 🚚');
+  showHint('Xe đang chạy tới xe tải để đổ hàng! 🚚');
   speakVietnamese('Đem đổ vào xe tải thôi!');
   if (!hasLoad) {
     if (vehicle.mode === 'excavator') {
@@ -901,11 +954,19 @@ function startAutoDump() {
     }
     return;
   }
+  const bedPos = world.dumpTruck.getBedWorldPos();
+  const idealDist = vehicle.mode === 'crane' ? 3.65 : 3.35;
+  const stand = computeStandSpot(bedPos.x, bedPos.z, idealDist, true);
   autoPilot.kind = 'dump';
-  autoPilot.phase = 'approach';
+  autoPilot.phase = 'drive';
   autoPilot.timer = 0;
   autoPilot.targetItem = null;
+  autoPilot.targetX = bedPos.x;
+  autoPilot.targetZ = bedPos.z;
+  autoPilot.standX = stand.x;
+  autoPilot.standZ = stand.z;
   autoPilot.chainDump = false;
+  world.showTargetRing(bedPos.x, bedPos.z);
   updateQuickButtonsUI();
 }
 
@@ -919,25 +980,42 @@ function stepAutoPilot(dt, toolPos) {
 
   autoPilot.timer += dt;
 
-  // Helper: drive & aim turret toward (tx, tz) into [minDist, maxDist] reach ring
-  const steerAndAim = (tx, tz, minDist, maxDist, desiredBoom, desiredStick) => {
-    const dx = tx - vehicle.x;
-    const dz = tz - vehicle.z;
-    const dist = Math.hypot(dx, dz);
-    const desiredYaw = Math.atan2(-dz, dx);
-    const headingErr = wrapAngle(desiredYaw - vehicle.heading);
-    const turretErr = wrapAngle(desiredYaw - (vehicle.heading + vehicle.turretAngle));
+  // Drive cleanly to waypoint (wx, wz) with obstacle avoidance around the parked dump truck,
+  // while simultaneously aiming turret toward (aimX, aimZ) and holding arm safely lifted!
+  const driveToSpot = (wx, wz, aimX, aimZ, desiredBoom, desiredStick) => {
+    let dx = wx - vehicle.x;
+    let dz = wz - vehicle.z;
+    const distToSpot = Math.hypot(dx, dz);
 
-    out.armX = THREE.MathUtils.clamp(-turretErr * 2.4, -1, 1);
-
-    if (dist > maxDist) {
-      out.driveX = THREE.MathUtils.clamp(-headingErr * 1.6, -1, 1);
-      if (Math.abs(headingErr) < 1.05) {
-        out.driveY = THREE.MathUtils.clamp((dist - maxDist + 0.5) * 0.7, 0.35, 1);
+    // Gentle steering repulsion if the parked dump truck lies directly in front of the path
+    if (world.dumpTruck.state === 'parked' && distToSpot > 1.2) {
+      const tx = vehicle.x - world.dumpTruck.homeX;
+      const tz = vehicle.z - world.dumpTruck.homeZ;
+      const tDist = Math.hypot(tx, tz);
+      if (tDist < 3.4 && tDist > 0.01) {
+        const push = (3.4 - tDist) * 1.4;
+        dx += (tx / tDist) * push;
+        dz += (tz / tDist) * push;
       }
-    } else if (dist < minDist) {
-      out.driveX = THREE.MathUtils.clamp(-headingErr * 1.2, -1, 1);
-      out.driveY = -0.6;
+    }
+
+    const driveYaw = Math.atan2(-dz, dx);
+    const headingErr = wrapAngle(driveYaw - vehicle.heading);
+
+    // Aim turret toward final target while driving
+    const aimYaw = Math.atan2(-(aimZ - vehicle.z), aimX - vehicle.x);
+    const turretErr = wrapAngle(aimYaw - (vehicle.heading + vehicle.turretAngle));
+    out.armX = THREE.MathUtils.clamp(-turretErr * 2.5, -1, 1);
+
+    if (distToSpot > 0.42) {
+      out.driveX = THREE.MathUtils.clamp(-headingErr * 1.85, -1, 1);
+      if (Math.abs(headingErr) < 0.72) {
+        out.driveY = THREE.MathUtils.clamp(distToSpot * 0.75, 0.35, 1.0);
+      } else if (Math.abs(headingErr) > 2.45 && distToSpot < 2.2) {
+        // Short reverse if parking spot is directly behind
+        out.driveX = THREE.MathUtils.clamp(wrapAngle(headingErr - Math.PI) * 1.4, -1, 1);
+        out.driveY = -0.65;
+      }
     }
 
     if (vehicle.mode === 'excavator') {
@@ -948,38 +1026,57 @@ function stepAutoPilot(dt, toolPos) {
     } else {
       const boomErr = desiredBoom - vehicle.craneBoomAngle;
       if (Math.abs(boomErr) > 0.04) out.armY = THREE.MathUtils.clamp(boomErr * 2.6, -1, 1);
+      if (vehicle.cableLength > 2.0) out.reach = -0.95;
     }
 
+    return { distToSpot, turretErr };
+  };
+
+  // Helper to aim turret & stick/boom directly at (tx, tz) once parked
+  const aimArmAt = (tx, tz) => {
+    const dx = tx - vehicle.x;
+    const dz = tz - vehicle.z;
+    const dist = Math.hypot(dx, dz);
+    const desiredYaw = Math.atan2(-dz, dx);
+    const turretErr = wrapAngle(desiredYaw - (vehicle.heading + vehicle.turretAngle));
+    out.armX = THREE.MathUtils.clamp(-turretErr * 2.8, -1, 1);
     return { dist, turretErr };
   };
 
+  // ----------------------------------------------------------------
+  // 1) AUTO SCOOP SAND
+  // ----------------------------------------------------------------
   if (autoPilot.kind === 'sand') {
-    if (autoPilot.phase === 'approach') {
-      const { dist, turretErr } = steerAndAim(autoPilot.targetX, autoPilot.targetZ, 2.6, 3.85, 0.52, -1.12);
-      if ((dist >= 2.4 && dist <= 4.05 && Math.abs(turretErr) < 0.22) || autoPilot.timer > 3.6) {
+    if (autoPilot.phase === 'drive') {
+      const { distToSpot, turretErr } = driveToSpot(
+        autoPilot.standX,
+        autoPilot.standZ,
+        autoPilot.targetX,
+        autoPilot.targetZ,
+        0.62,
+        -1.15
+      );
+      const distToTarget = Math.hypot(autoPilot.targetX - vehicle.x, autoPilot.targetZ - vehicle.z);
+      if ((distToSpot < 0.65 || (distToTarget >= 2.6 && distToTarget <= 3.85)) && Math.abs(turretErr) < 0.16) {
         autoPilot.phase = 'dig';
         autoPilot.timer = 0;
+      } else if (autoPilot.timer > 10.0) {
+        cancelAutoPilot(true);
       }
     } else if (autoPilot.phase === 'dig') {
-      const desiredStick = -1.08;
-      steerAndAim(autoPilot.targetX, autoPilot.targetZ, 2.2, 4.4, 0.04, desiredStick);
-      out.driveX = 0;
-      out.driveY = 0;
-      out.armY = -1; // push bucket firmly into sand
-      if (vehicle.sandFill >= 0.92 || autoPilot.timer > 2.3) {
-        if (vehicle.sandFill < 0.8) {
-          vehicle.setSandFill(0.95);
-          updateActionUI();
-        }
+      const { dist } = aimArmAt(autoPilot.targetX, autoPilot.targetZ);
+      const targetStick = THREE.MathUtils.clamp(-1.85 + (dist - 2.3) * 0.55, -1.85, -0.55);
+      out.reach = THREE.MathUtils.clamp(-(targetStick - vehicle.stickAngle) * 2.6, -1, 1);
+      out.armY = -1.0; // lower bucket physically into the sand mound!
+
+      if (vehicle.sandFill >= 0.92 || autoPilot.timer > 2.8) {
         autoPilot.phase = 'lift';
         autoPilot.timer = 0;
       }
     } else if (autoPilot.phase === 'lift') {
-      const boomErr = 0.82 - vehicle.boomAngle;
-      const stickErr = -1.1 - vehicle.stickAngle;
-      out.armY = THREE.MathUtils.clamp(boomErr * 3.0, -1, 1);
-      out.reach = THREE.MathUtils.clamp(-stickErr * 2.5, -1, 1);
-      if (vehicle.boomAngle > 0.72 || autoPilot.timer > 1.3) {
+      out.armY = THREE.MathUtils.clamp((0.84 - vehicle.boomAngle) * 3.0, -1, 1);
+      out.reach = THREE.MathUtils.clamp(-(-1.12 - vehicle.stickAngle) * 2.5, -1, 1);
+      if (vehicle.boomAngle > 0.74 || autoPilot.timer > 1.3) {
         const shouldDump = autoPilot.chainDump;
         autoPilot.kind = null;
         autoPilot.chainDump = false;
@@ -994,6 +1091,9 @@ function stepAutoPilot(dt, toolPos) {
     return out;
   }
 
+  // ----------------------------------------------------------------
+  // 2) AUTO SCOOP TOY
+  // ----------------------------------------------------------------
   if (autoPilot.kind === 'toy') {
     const it = autoPilot.targetItem;
     if (!it || it.state !== 'ground') {
@@ -1004,39 +1104,61 @@ function stepAutoPilot(dt, toolPos) {
         return out;
       }
     } else {
-      autoPilot.targetX = it.x;
-      autoPilot.targetZ = it.z;
+      // Track toy live in case it rolled or bobbed in water
+      const moved = Math.hypot(it.x - autoPilot.targetX, it.z - autoPilot.targetZ);
+      if (moved > 0.45) {
+        autoPilot.targetX = it.x;
+        autoPilot.targetZ = it.z;
+        const idealDist = vehicle.mode === 'crane' ? 3.55 : 3.2;
+        const stand = computeStandSpot(it.x, it.z, idealDist, true);
+        autoPilot.standX = stand.x;
+        autoPilot.standZ = stand.z;
+      }
     }
 
-    if (autoPilot.phase === 'approach') {
-      const minD = vehicle.mode === 'crane' ? 2.9 : 2.6;
-      const maxD = vehicle.mode === 'crane' ? 4.2 : 3.75;
-      const desiredBoom = vehicle.mode === 'crane' ? 0.84 : 0.62;
-      const { dist, turretErr } = steerAndAim(autoPilot.targetX, autoPilot.targetZ, minD, maxD, desiredBoom, -1.15);
-      if (vehicle.mode === 'crane' && vehicle.cableLength > 2.2) {
-        out.reach = -0.9;
-      }
-      if ((dist >= minD - 0.25 && dist <= maxD + 0.25 && Math.abs(turretErr) < 0.2) || autoPilot.timer > 4.5) {
+    if (autoPilot.phase === 'drive') {
+      const desiredBoom = vehicle.mode === 'crane' ? 0.86 : 0.66;
+      const { distToSpot, turretErr } = driveToSpot(
+        autoPilot.standX,
+        autoPilot.standZ,
+        autoPilot.targetX,
+        autoPilot.targetZ,
+        desiredBoom,
+        -1.15
+      );
+      const distToToy = Math.hypot(it.x - vehicle.x, it.z - vehicle.z);
+      const inReach = vehicle.mode === 'crane'
+        ? distToToy >= 2.75 && distToToy <= 4.25
+        : distToToy >= 2.55 && distToToy <= 3.95;
+
+      if ((distToSpot < 0.65 || inReach) && Math.abs(turretErr) < 0.14) {
         autoPilot.phase = 'grab';
         autoPilot.timer = 0;
+      } else if (autoPilot.timer > 11.0) {
+        cancelAutoPilot(true);
       }
     } else if (autoPilot.phase === 'grab') {
-      const dx = autoPilot.targetX - vehicle.x;
-      const dz = autoPilot.targetZ - vehicle.z;
-      const dist = Math.hypot(dx, dz);
-      const desiredYaw = Math.atan2(-dz, dx);
-      const turretErr = wrapAngle(desiredYaw - (vehicle.heading + vehicle.turretAngle));
-      out.armX = THREE.MathUtils.clamp(-turretErr * 2.5, -1, 1);
+      const { dist } = aimArmAt(it.x, it.z);
+      const dTool = Math.hypot(it.x - toolPos.x, it.z - toolPos.z);
+
+      // If toy somehow rolled out of reach, drive closer again instead of faking it!
+      if (dist > 4.65 || dist < 2.15) {
+        const idealDist = vehicle.mode === 'crane' ? 3.55 : 3.2;
+        const stand = computeStandSpot(it.x, it.z, idealDist, true);
+        autoPilot.standX = stand.x;
+        autoPilot.standZ = stand.z;
+        autoPilot.phase = 'drive';
+        autoPilot.timer = 0;
+        return out;
+      }
 
       if (vehicle.mode === 'excavator') {
-        // Adjust stick to match distance and lower boom right onto toy
-        const targetStick = THREE.MathUtils.clamp(-1.85 + (dist - 2.3) * 0.52, -1.85, -0.55);
-        out.reach = THREE.MathUtils.clamp(-(targetStick - vehicle.stickAngle) * 2.5, -1, 1);
+        const targetStick = THREE.MathUtils.clamp(-1.85 + (dist - 2.25) * 0.54, -1.85, -0.45);
+        out.reach = THREE.MathUtils.clamp(-(targetStick - vehicle.stickAngle) * 2.8, -1, 1);
         out.armY = -0.95;
 
-        // If bucket gets close to a floating/pond toy (where sand-digging doesn't trigger), pick it up smoothly!
-        const dTool = Math.hypot(it.x - toolPos.x, it.z - toolPos.z);
-        if (!heldItem && ((dTool < 1.35 && Math.abs(it.y - toolPos.y) < 1.1) || autoPilot.timer > 1.8)) {
+        // Pick up ONLY when bucket physically touches the toy (handles both dry sand & water pond toys!)
+        if (!heldItem && dTool < 1.15 && Math.abs(it.y - toolPos.y) < 1.05) {
           it.state = 'held';
           it.vx = 0;
           it.vy = 0;
@@ -1058,40 +1180,31 @@ function stepAutoPilot(dt, toolPos) {
         if (heldItem) {
           autoPilot.phase = 'lift';
           autoPilot.timer = 0;
+        } else if (autoPilot.timer > 3.5) {
+          cancelAutoPilot(true);
         }
       } else {
-        // Crane mode: match boom angle to horizontal distance & lower cable
-        const cosArg = THREE.MathUtils.clamp((dist - 0.45) / 4.95, 0.28, 0.92);
-        const targetBoom = THREE.MathUtils.clamp(Math.acos(cosArg), 0.38, 1.24);
-        out.armY = THREE.MathUtils.clamp((targetBoom - vehicle.craneBoomAngle) * 2.8, -1, 1);
-        out.reach = 1.0; // lower cable
-        const dTool = Math.hypot(it.x - toolPos.x, it.z - toolPos.z);
-        if ((dTool < 1.35 && Math.abs(it.y - toolPos.y) < 1.15) || autoPilot.timer > 2.2) {
+        // Crane mode: align boom angle to exact toy distance & lower cable until claw reaches toy
+        const cosArg = THREE.MathUtils.clamp((dist - 0.45) / 4.95, 0.25, 0.92);
+        const targetBoom = THREE.MathUtils.clamp(Math.acos(cosArg), 0.36, 1.24);
+        out.armY = THREE.MathUtils.clamp((targetBoom - vehicle.craneBoomAngle) * 3.0, -1, 1);
+        out.reach = 1.0;
+
+        if (dTool < 1.15 && Math.abs(it.y - toolPos.y) < 1.05) {
           triggerPrimaryAction();
-          if (!heldItem && it.state === 'ground') {
-            // Friendly snap grab if slightly off due to cable sway
-            it.state = 'held';
-            it.vx = 0;
-            it.vy = 0;
-            it.vz = 0;
-            heldItem = it;
-            const anchor = vehicle.getHoldAnchor();
-            scene.remove(it.mesh);
-            anchor.add(it.mesh);
-            it.mesh.position.set(0, 0, 0);
-            it.mesh.rotation.set(0, 0, 0);
-            playPop();
-            updateActionUI();
+          if (heldItem) {
+            autoPilot.phase = 'lift';
+            autoPilot.timer = 0;
           }
-          autoPilot.phase = 'lift';
-          autoPilot.timer = 0;
+        } else if (autoPilot.timer > 4.0) {
+          cancelAutoPilot(true);
         }
       }
     } else if (autoPilot.phase === 'lift') {
       if (vehicle.mode === 'excavator') {
         out.armY = THREE.MathUtils.clamp((0.84 - vehicle.boomAngle) * 3.0, -1, 1);
         out.reach = THREE.MathUtils.clamp(-(-1.12 - vehicle.stickAngle) * 2.5, -1, 1);
-        if (vehicle.boomAngle > 0.74 || autoPilot.timer > 1.2) {
+        if (vehicle.boomAngle > 0.74 || autoPilot.timer > 1.3) {
           const shouldDump = autoPilot.chainDump;
           autoPilot.kind = null;
           autoPilot.chainDump = false;
@@ -1104,7 +1217,7 @@ function stepAutoPilot(dt, toolPos) {
         }
       } else {
         out.reach = -1.0;
-        if (vehicle.cableLength < 1.85 || autoPilot.timer > 1.3) {
+        if (vehicle.cableLength < 1.85 || autoPilot.timer > 1.5) {
           const shouldDump = autoPilot.chainDump;
           autoPilot.kind = null;
           autoPilot.chainDump = false;
@@ -1120,47 +1233,63 @@ function stepAutoPilot(dt, toolPos) {
     return out;
   }
 
+  // ----------------------------------------------------------------
+  // 3) AUTO DRIVE TO DUMP TRUCK & DUMP
+  // ----------------------------------------------------------------
   if (autoPilot.kind === 'dump') {
     if (world.dumpTruck.state !== 'parked') {
-      // Wait for returning dump truck while holding boom high
       if (vehicle.mode === 'excavator') {
-        out.armY = THREE.MathUtils.clamp((0.85 - vehicle.boomAngle) * 2.5, -1, 1);
+        out.armY = THREE.MathUtils.clamp((0.86 - vehicle.boomAngle) * 2.5, -1, 1);
       } else {
-        out.reach = vehicle.cableLength > 1.8 ? -0.8 : 0;
+        out.reach = vehicle.cableLength > 1.8 ? -0.85 : 0;
       }
       return out;
     }
 
     const bedPos = world.dumpTruck.getBedWorldPos();
-    if (autoPilot.phase === 'approach') {
+
+    if (autoPilot.phase === 'drive') {
       const desiredBoom = vehicle.mode === 'excavator' ? 0.86 : 0.92;
-      const { dist, turretErr } = steerAndAim(bedPos.x, bedPos.z, 2.85, 4.15, desiredBoom, -1.05);
-      if (vehicle.mode === 'crane' && vehicle.cableLength > 2.0) {
-        out.reach = -0.9;
+      const { distToSpot, turretErr } = driveToSpot(
+        autoPilot.standX,
+        autoPilot.standZ,
+        bedPos.x,
+        bedPos.z,
+        desiredBoom,
+        -1.05
+      );
+      const distToBed = Math.hypot(bedPos.x - vehicle.x, bedPos.z - vehicle.z);
+      const inDumpRange = distToSpot < 0.65 || (distToBed >= 2.8 && distToBed <= 4.1);
+
+      if (inDumpRange && Math.abs(turretErr) < 0.16) {
+        autoPilot.phase = 'align';
+        autoPilot.timer = 0;
+      } else if (autoPilot.timer > 12.0) {
+        cancelAutoPilot(true);
       }
+    } else if (autoPilot.phase === 'align') {
+      // Fine-position the bucket/claw directly above the dump truck bed before dumping!
+      const { dist, turretErr } = aimArmAt(bedPos.x, bedPos.z);
+      if (vehicle.mode === 'excavator') {
+        const targetStick = THREE.MathUtils.clamp(-1.6 + (dist - 2.6) * 0.5, -1.6, -0.65);
+        out.reach = THREE.MathUtils.clamp(-(targetStick - vehicle.stickAngle) * 2.8, -1, 1);
+        out.armY = THREE.MathUtils.clamp((0.84 - vehicle.boomAngle) * 3.0, -1, 1);
+      } else {
+        const cosArg = THREE.MathUtils.clamp((dist - 0.45) / 4.95, 0.25, 0.92);
+        const targetBoom = THREE.MathUtils.clamp(Math.acos(cosArg), 0.4, 1.2);
+        out.armY = THREE.MathUtils.clamp((targetBoom - vehicle.craneBoomAngle) * 2.8, -1, 1);
+        if (vehicle.cableLength > 1.95) out.reach = -0.9;
+      }
+
       const toolToBed = Math.hypot(toolPos.x - bedPos.x, toolPos.z - bedPos.z);
-      if ((toolToBed < 2.25 && Math.abs(turretErr) < 0.24) || (dist <= 4.35 && Math.abs(turretErr) < 0.22) || autoPilot.timer > 5.0) {
+      if ((toolToBed < 1.65 && Math.abs(turretErr) < 0.14) || autoPilot.timer > 1.6) {
         autoPilot.phase = 'dump';
         autoPilot.timer = 0;
-        if (vehicle.mode === 'excavator') {
-          triggerPrimaryAction(); // triggers full 360° bucket spin & gravity dump!
-        } else {
-          triggerPrimaryAction(); // releases crane claw into truck bed!
-        }
+        triggerPrimaryAction(); // Spin bucket 360° or open crane claw right over the bed!
       }
     } else if (autoPilot.phase === 'dump') {
-      // Keep aiming at truck bed while bucket spins 360°
-      const dx = bedPos.x - vehicle.x;
-      const dz = bedPos.z - vehicle.z;
-      const desiredYaw = Math.atan2(-dz, dx);
-      const turretErr = wrapAngle(desiredYaw - (vehicle.heading + vehicle.turretAngle));
-      out.armX = THREE.MathUtils.clamp(-turretErr * 2.2, -1, 1);
-
-      if (autoPilot.timer > 0.95 && bucketSpinRemaining <= 0.01) {
-        // Ensure load is cleanly delivered if spin ended slightly early
-        if (heldItem || vehicle.sandFill > 0.2) {
-          releaseBucketLoad(bedPos);
-        }
+      aimArmAt(bedPos.x, bedPos.z);
+      if (autoPilot.timer > 1.0 && bucketSpinRemaining <= 0.01) {
         autoPilot.kind = null;
         autoPilot.phase = null;
         updateQuickButtonsUI();
