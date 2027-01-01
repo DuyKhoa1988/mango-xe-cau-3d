@@ -172,20 +172,21 @@ body {
   color: var(--slate-700);
 }
 
-/* Quick One-Tap Auto Control Bar */
+/* Quick One-Tap Auto Control Bar (docked on right side) */
 .quick-bar {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 56px);
-  left: 50%;
-  transform: translateX(-50%);
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  right: calc(env(safe-area-inset-right, 0px) + 12px);
+  left: auto;
+  transform: none;
   z-index: 22;
   display: inline-flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   justify-content: center;
-  gap: 8px;
-  max-width: calc(100vw - 16px);
-  padding: 5px 8px;
-  border-radius: 999px;
+  gap: 7px;
+  padding: 6px;
+  border-radius: 22px;
   background: rgba(255, 251, 235, 0.78);
   border: 2px solid rgba(255, 255, 255, 0.85);
   box-shadow: 0 8px 22px rgba(15, 23, 42, 0.16);
@@ -196,15 +197,15 @@ body {
 .quick-btn {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 6px;
   height: 38px;
-  padding: 0 14px;
+  padding: 0 13px;
   border-radius: 999px;
   border: 2px solid rgba(255, 255, 255, 0.9);
   font-family: inherit;
   font-weight: 900;
-  font-size: 0.88rem;
+  font-size: 0.86rem;
   color: #ffffff;
   white-space: nowrap;
   cursor: pointer;
@@ -250,7 +251,7 @@ body {
 /* Cheer banner */
 .cheer-banner {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 110px);
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 30;
@@ -290,7 +291,7 @@ body {
 /* Subtle floating hint pill */
 .hint-pill {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 110px);
+  top: calc(env(safe-area-inset-top, 0px) + 58px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 15;
@@ -558,9 +559,11 @@ body {
   }
 
   .quick-bar {
-    top: calc(env(safe-area-inset-top, 0px) + 50px);
+    top: calc(env(safe-area-inset-top, 0px) + 54px);
+    right: calc(env(safe-area-inset-right, 0px) + 10px);
     gap: 5px;
-    padding: 4px 6px;
+    padding: 5px;
+    border-radius: 18px;
   }
 
   .quick-btn {
@@ -575,13 +578,17 @@ body {
   }
 
   .cheer-banner {
-    top: calc(env(safe-area-inset-top, 0px) + 98px);
+    top: calc(env(safe-area-inset-top, 0px) + 54px);
   }
 
   .hint-pill {
-    top: calc(env(safe-area-inset-top, 0px) + 98px);
+    top: calc(env(safe-area-inset-top, 0px) + 52px);
+    left: 10px;
+    transform: none;
+    max-width: calc(100vw - 138px);
     font-size: 0.72rem;
     padding: 4px 10px;
+    text-align: left;
   }
 
   .rc-overlay {
@@ -728,14 +735,16 @@ body {
     font-size: 0.82rem;
   }
   .quick-bar {
-    top: calc(env(safe-area-inset-top, 0px) + 44px);
-    gap: 5px;
-    padding: 3px 6px;
+    top: calc(env(safe-area-inset-top, 0px) + 46px);
+    right: calc(env(safe-area-inset-right, 0px) + 12px);
+    gap: 4px;
+    padding: 4px;
+    border-radius: 16px;
   }
   .quick-btn {
-    height: 30px;
-    padding: 0 10px;
-    font-size: 0.74rem;
+    height: 29px;
+    padding: 0 9px;
+    font-size: 0.72rem;
     gap: 4px;
   }
   .hint-pill {
