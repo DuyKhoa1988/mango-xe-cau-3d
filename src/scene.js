@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
   createSandTexture,
   createWoodTexture,
@@ -506,6 +507,7 @@ export function createSandboxWorld(scene) {
 
   const sandTruck = buildDumpTruck(scene, {
     cargoType: 'sand',
+    modelUrl: './dump_truck.glb',
     label: '🏖️ CHỞ CÁT',
     badgeBg: '#fef3c7',
     badgeBorder: '#d97706',
@@ -821,23 +823,28 @@ function buildDumpTruck(scene, cfg = {}) {
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 });
   const rimMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 });
 
+  // Procedural fallback groups (hidden automatically if cfg.modelUrl GLB loads)
+  const proceduralBody = new THREE.Group();
+  root.add(proceduralBody);
+
   // Chassis
   const chassis = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.35, 1.8), chassisMat);
   chassis.position.set(0, 0.5, 0);
   chassis.castShadow = true;
-  root.add(chassis);
+  proceduralBody.add(chassis);
 
   // Cute Cab
   const cab = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.15, 1.65), bodyMat);
   cab.position.set(1.2, 1.18, 0);
   cab.castShadow = true;
-  root.add(cab);
+  proceduralBody.add(cab);
 
   const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.16, 1.72), cabMat);
   cabRoof.position.set(1.2, 1.8, 0);
-  root.add(cabRoof);
+  proceduralBody.add(cabRoof);
 
   // Clear floating cargo badge above cab so bé Mango knows which truck carries Toys vs Sand!
+  let badgeSprite = null;
   if (cfg.label) {
     const badgeCanvas = document.createElement('canvas');
     badgeCanvas.width = 320;
@@ -857,7 +864,7 @@ function buildDumpTruck(scene, cfg = {}) {
     bctx.fillText(cfg.label, 160, 54);
     const badgeTex = new THREE.CanvasTexture(badgeCanvas);
     badgeTex.colorSpace = THREE.SRGBColorSpace;
-    const badgeSprite = new THREE.Sprite(
+    badgeSprite = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: badgeTex, transparent: true, depthTest: false })
     );
     badgeSprite.scale.set(2.3, 0.75, 1);
@@ -871,7 +878,7 @@ function buildDumpTruck(scene, cfg = {}) {
     new THREE.MeshStandardMaterial({ color: 0xbae6fd, roughness: 0.12, metalness: 0.25 })
   );
   windshield.position.set(1.78, 1.34, 0);
-  root.add(windshield);
+  proceduralBody.add(windshield);
 
   // Headlights
   const hlMat = new THREE.MeshStandardMaterial({
@@ -883,7 +890,7 @@ function buildDumpTruck(scene, cfg = {}) {
     const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.08, 12), hlMat);
     hl.rotation.z = Math.PI / 2;
     hl.position.set(1.82, 0.72, hz);
-    root.add(hl);
+    proceduralBody.add(hl);
   });
 
   // Tipping Bed Pivot
@@ -891,32 +898,36 @@ function buildDumpTruck(scene, cfg = {}) {
   bedPivot.position.set(-1.35, 0.72, 0);
   root.add(bedPivot);
 
+  const proceduralBed = new THREE.Group();
+  bedPivot.add(proceduralBed);
+
   const bedFloor = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.14, 1.86), bodyMat);
   bedFloor.position.set(1.0, 0, 0);
   bedFloor.castShadow = true;
   bedFloor.receiveShadow = true;
-  bedPivot.add(bedFloor);
+  proceduralBed.add(bedFloor);
 
   const bedLeft = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.82, 0.14), bodyMat);
   bedLeft.position.set(1.0, 0.42, 0.88);
   bedLeft.castShadow = true;
-  bedPivot.add(bedLeft);
+  proceduralBed.add(bedLeft);
 
   const bedRight = bedLeft.clone();
   bedRight.position.z = -0.88;
-  bedPivot.add(bedRight);
+  proceduralBed.add(bedRight);
 
   const bedFront = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.92, 1.86), bodyMat);
   bedFront.position.set(2.1, 0.47, 0);
   bedFront.castShadow = true;
-  bedPivot.add(bedFront);
+  proceduralBed.add(bedFront);
 
   const bedTail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.65, 1.8), cabMat);
   bedTail.position.set(-0.12, 0.34, 0);
   bedTail.castShadow = true;
-  bedPivot.add(bedTail);
+  proceduralBed.add(bedTail);
 
   // Sand fill inside truck bed (scales up as player dumps sand!)
+  let usingGlb = false;
   const bedSand = new THREE.Mesh(
     new THREE.SphereGeometry(0.95, 14, 10),
     new THREE.MeshStandardMaterial({ color: 0xf6cf7c, roughness: 0.94 })
@@ -959,13 +970,66 @@ function buildDumpTruck(scene, cfg = {}) {
     wg.add(rim);
     wg.position.set(wx, wy, wz);
     wheels.push(wg);
-    root.add(wg);
+    proceduralBody.add(wg);
   });
 
   // Cargo items currently resting visually in the bed
   const cargoGroup = new THREE.Group();
   cargoGroup.position.set(1.0, 0.34, 0);
   bedPivot.add(cargoGroup);
+
+  // Optional realistic GLB Dump Truck model (used for Sand Truck!)
+  if (cfg.modelUrl) {
+    const gltfLoader = new GLTFLoader();
+    gltfLoader.load(
+      cfg.modelUrl,
+      (gltf) => {
+        const glbRoot = new THREE.Group();
+        const GLB_SCALE = 0.78;
+        glbRoot.scale.setScalar(GLB_SCALE);
+        // Model cab faces +Z and bed faces -Z; rotate +90° Y so cab faces +X and bed faces -X
+        glbRoot.rotation.y = Math.PI / 2;
+        glbRoot.add(gltf.scene);
+        root.add(glbRoot);
+
+        let bedMesh = null;
+        gltf.scene.traverse((obj) => {
+          if (obj.isMesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+            if (obj.name && obj.name.includes('M_dump_truck_A_01')) {
+              bedMesh = obj;
+            }
+          }
+        });
+
+        // Move rear tipping hinge to match GLB dump bed rear edge
+        root.updateMatrixWorld(true);
+        bedPivot.position.set(-1.95, 0.76, 0);
+        if (bedMesh) {
+          root.updateMatrixWorld(true);
+          bedPivot.attach(bedMesh);
+        }
+
+        // Fit sand pile & drop target halo cleanly inside the real 3D dump bed
+        bedSand.position.set(1.18, 0.32, 0);
+        cargoGroup.position.set(1.18, 0.42, 0);
+        dropZoneRing.position.set(-0.72, -0.02, 0);
+        dropZoneRing.scale.set(1.05, 1.05, 1);
+        if (badgeSprite) {
+          badgeSprite.position.set(0.2, 2.55, 0);
+        }
+
+        proceduralBody.visible = false;
+        proceduralBed.visible = false;
+        usingGlb = true;
+      },
+      undefined,
+      (err) => {
+        console.warn(`Could not load ${cfg.modelUrl}, keeping procedural truck:`, err);
+      }
+    );
+  }
 
   scene.add(root);
 
@@ -999,8 +1063,13 @@ function buildDumpTruck(scene, cfg = {}) {
       } else {
         bedSand.visible = true;
         const r = Math.min(1, ratio);
-        bedSand.scale.set(1.05, 0.16 + r * 0.56, 0.8);
-        bedSand.position.y = 0.08 + r * 0.26;
+        if (usingGlb) {
+          bedSand.scale.set(1.22, 0.18 + r * 0.52, 0.68);
+          bedSand.position.set(1.18, 0.30 + r * 0.28, 0);
+        } else {
+          bedSand.scale.set(1.05, 0.16 + r * 0.56, 0.8);
+          bedSand.position.set(0.98, 0.08 + r * 0.26, 0);
+        }
       }
     },
     cycleColor() {

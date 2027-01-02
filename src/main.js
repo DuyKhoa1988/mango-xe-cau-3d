@@ -221,8 +221,14 @@ const ITEM_PHYSICS = {
   gift: { radius: 0.34, mass: 0.85, buoyancy: 0.85, bounciness: 0.28, friction: 5.8 },
 };
 
+const MAX_ITEMS = 20;
+
 function spawnItems(count = 10, dropFromSky = false) {
-  for (let i = 0; i < count; i++) {
+  const available = Math.max(0, MAX_ITEMS - items.length);
+  const spawnCount = Math.min(count, available);
+  if (spawnCount <= 0) return 0;
+
+  for (let i = 0; i < spawnCount; i++) {
     // Make sure duckies often spawn near/in the pond for fun!
     const type =
       i < 2
@@ -276,6 +282,7 @@ function spawnItems(count = 10, dropFromSky = false) {
       state: 'ground', // 'ground' | 'held'
     });
   }
+  return spawnCount;
 }
 
 // Initial cheerful sandbox toys!
@@ -650,9 +657,13 @@ btnHonk.addEventListener('click', () => {
 
 btnSpawn.addEventListener('click', () => {
   unlockAudio();
-  playSparkle();
-  spawnItems(5, true);
-  showHint('Thả thêm đồ chơi & vịt vàng vào bãi cát! ✨');
+  const added = spawnItems(5, true);
+  if (added > 0) {
+    playSparkle();
+    showHint(`Thả thêm ${added} đồ chơi! (${items.length}/${MAX_ITEMS}) ✨`);
+  } else {
+    showHint(`Bãi cát đủ ${MAX_ITEMS} đồ chơi rồi! Múc bớt vào xe nhé! 🧸`);
+  }
 });
 
 btnResetSand.addEventListener('click', () => {
