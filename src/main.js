@@ -107,10 +107,13 @@ const items = [];
 let heldItem = null;
 let actionAnimTimer = 0;
 let actionAnimKind = null; // 'scoop' | 'dump'
-let bucketSpinRemaining = 0;
-let bucketSpinTurnAngle = 0;
-let bucketSpinDumped = false;
-let bucketSpinStartedEmptyLow = false;
+// Realistic hydraulic bucket stroke (strictly within ~106° curl/open range — never flips 180°/360°!)
+const BUCKET_ANGLE_HOLD = 0.65;
+const BUCKET_ANGLE_READY = 0.05;
+const BUCKET_ANGLE_DUMP = -1.20;
+let bucketActionKind = null; // null | 'dump' | 'scoop'
+let bucketActionTimer = 0;
+let bucketActionDumped = false;
 let cheerTimeout = null;
 let hintTimeout = null;
 let lastTrackSplashTime = 0;
@@ -143,8 +146,8 @@ function showCheer(text) {
 function updateActionUI() {
   const hasLoad = Boolean(heldItem) || vehicle.sandFill > 0.2;
   if (vehicle.mode === 'excavator') {
-    actionIcon.textContent = '🔄';
-    actionLabel.textContent = 'XOAY GÀU';
+    actionIcon.textContent = hasLoad ? '🪣' : '⛏️';
+    actionLabel.textContent = hasLoad ? 'ĐỔ GÀU' : 'MÚC GÀU';
     rightJoyLabel.textContent = 'CẦN MÚC';
     reachInLabel.textContent = 'Thu';
     reachOutLabel.textContent = 'Vươn';
@@ -496,7 +499,7 @@ function releaseBucketLoad(toolPos) {
   updateActionUI();
 }
 
-// Primary Action: Excavator rotates bucket a full 360° turn; Crane grabs/drops!
+// Primary Action: Excavator opens/curls bucket realistically (~105° hydraulic stroke); Crane grabs/drops!
 function triggerPrimaryAction() {
   unlockAudio();
   const toolPos = vehicle.getToolWorldPos();
@@ -504,12 +507,12 @@ function triggerPrimaryAction() {
   if (vehicle.mode === 'excavator') {
     const sandY = world.getSandHeight(toolPos.x, toolPos.z);
     const hasLoad = Boolean(heldItem) || vehicle.sandFill > 0.2;
-    bucketSpinRemaining += Math.PI * 2;
-    bucketSpinTurnAngle = 0;
-    bucketSpinDumped = false;
-    bucketSpinStartedEmptyLow = !hasLoad && toolPos.y <= sandY + 0.55;
+    const isLowEmpty = !hasLoad && toolPos.y <= sandY + 0.55;
+    bucketActionKind = isLowEmpty ? 'scoop' : 'dump';
+    bucketActionTimer = 0;
+    bucketActionDumped = false;
     playHydraulicWhir(0.9);
-    if (!hasLoad && toolPos.y > sandY + 0.55) {
+    if (!hasLoad && !isLowEmpty) {
       showHint('Hạ cần múc xuống cát để múc nhé! ⬇️🏖️');
     }
     return;
@@ -610,9 +613,9 @@ function handleTruckScored(truck, bedPos) {
 function setMode(nextMode) {
   unlockAudio();
   if (vehicle.mode === nextMode) return;
-  bucketSpinRemaining = 0;
-  bucketSpinTurnAngle = 0;
-  bucketSpinDumped = false;
+  bucketActionKind = null;
+  bucketActionTimer = 0;
+  bucketActionDumped = false;
   if (heldItem || vehicle.sandFill > 0.2) {
     releaseBucketLoad(vehicle.getToolWorldPos());
   }
@@ -622,7 +625,7 @@ function setMode(nextMode) {
   playSparkle();
   showHint(
     nextMode === 'excavator'
-      ? 'Hạ gàu xuống cát để múc, bấm 🔄 XOAY GÀU để quay 1 vòng!'
+      ? 'Hạ gàu xuống cát để múc, bấm 🪣 ĐỔ GÀU khi qua xe tải nhé!'
       : 'Đã đổi sang Xe Cẩu gắp đồ! 🏗️'
   );
   updateActionUI();
@@ -1451,11 +1454,11 @@ function stepAutoPilot(dt, toolPos) {
       if ((toolToBed < 1.65 && Math.abs(turretErr) < 0.14) || autoPilot.timer > 1.6) {
         autoPilot.phase = 'dump';
         autoPilot.timer = 0;
-        triggerPrimaryAction(); // Spin bucket 360° or open crane claw right over the bed!
+        triggerPrimaryAction(); // Open bucket outward or open crane claw right over the bed!
       }
     } else if (autoPilot.phase === 'dump') {
       aimArmAt(bedPos.x, bedPos.z);
-      if (autoPilot.timer > 1.0 && bucketSpinRemaining <= 0.01) {
+      if (autoPilot.timer > 0.9 && !bucketActionKind) {
         autoPilot.kind = null;
         autoPilot.phase = null;
         updateQuickButtonsUI();
@@ -1620,26 +1623,33 @@ function animate() {
       vehicle.stickAngle = THREE.MathUtils.clamp(vehicle.stickAngle - reach * 1.1 * dt, -1.95, -0.35);
       playHydraulicWhir(reach);
     }
-    // Smooth full 360° bucket spin when pressing XOAY GÀU
-    if (bucketSpinRemaining > 0) {
-      const spinStep = Math.min(bucketSpinRemaining, 7.2 * dt);
-      vehicle.bucketAngle -= spinStep;
-      bucketSpinTurnAngle += spinStep;
-      bucketSpinRemaining -= spinStep;
-      if (bucketSpinRemaining <= 0.0001) {
-        bucketSpinRemaining = 0;
-        bucketSpinTurnAngle = 0;
-        bucketSpinDumped = false;
-        bucketSpinStartedEmptyLow = false;
-        vehicle.bucketAngle = Math.atan2(
-          Math.sin(vehicle.bucketAngle),
-          Math.cos(vehicle.bucketAngle)
-        );
+    // Realistic hydraulic bucket curl/open stroke (~106° max travel — never flips 180°/360°!)
+    if (bucketActionKind === 'dump') {
+      bucketActionTimer += dt;
+      if (bucketActionTimer < 0.56) {
+        vehicle.bucketAngle = THREE.MathUtils.lerp(vehicle.bucketAngle, BUCKET_ANGLE_DUMP, Math.min(1, dt * 11.0));
+      } else if (bucketActionTimer < 0.88) {
+        vehicle.bucketAngle = THREE.MathUtils.lerp(vehicle.bucketAngle, BUCKET_ANGLE_READY, Math.min(1, dt * 9.5));
+      } else {
+        bucketActionKind = null;
+        bucketActionTimer = 0;
+        bucketActionDumped = false;
+      }
+    } else if (bucketActionKind === 'scoop') {
+      bucketActionTimer += dt;
+      if (bucketActionTimer < 0.22) {
+        vehicle.bucketAngle = THREE.MathUtils.lerp(vehicle.bucketAngle, -0.55, Math.min(1, dt * 12.0));
+      } else if (bucketActionTimer < 0.68) {
+        vehicle.bucketAngle = THREE.MathUtils.lerp(vehicle.bucketAngle, BUCKET_ANGLE_HOLD, Math.min(1, dt * 10.5));
+      } else {
+        bucketActionKind = null;
+        bucketActionTimer = 0;
       }
     } else {
-      const targetBucket = heldItem || vehicle.sandFill > 0.2 ? 0.55 : -0.15;
-      vehicle.bucketAngle = THREE.MathUtils.lerp(vehicle.bucketAngle, targetBucket, dt * 7.5);
+      const targetBucket = heldItem || vehicle.sandFill > 0.2 ? BUCKET_ANGLE_HOLD : BUCKET_ANGLE_READY;
+      vehicle.bucketAngle = THREE.MathUtils.lerp(vehicle.bucketAngle, targetBucket, Math.min(1, dt * 7.5));
     }
+    vehicle.bucketAngle = THREE.MathUtils.clamp(vehicle.bucketAngle, BUCKET_ANGLE_DUMP, 0.78);
   } else {
     if (Math.abs(armY) > 0.05) {
       vehicle.craneBoomAngle = THREE.MathUtils.clamp(vehicle.craneBoomAngle + armY * 0.95 * dt, 0.35, 1.28);
@@ -1744,46 +1754,46 @@ function animate() {
     world.spawnParticles(toolPos.x, SANDBOX.waterLevel + 0.08, toolPos.z, 8, [0x38bdf8, 0xffffff], 2.0, 7.2, 0.85);
   }
 
-  // Excavator physical sand scooping & gravity dump during 360° bucket spin
+  // Excavator physical sand scooping & gravity dump during realistic bucket open/curl stroke
   if (vehicle.mode === 'excavator') {
     const insideSandbox =
       Math.abs(toolPos.x) < SANDBOX.halfW - 0.45 &&
       Math.abs(toolPos.z) < SANDBOX.halfD - 0.45;
     const isBucketLowInSand = insideSandbox && !toolInWater && toolPos.y <= toolSandY + 0.36;
-    const isSpinningInverted =
-      bucketSpinRemaining > 0 &&
-      bucketSpinTurnAngle >= Math.PI * 0.72 &&
-      bucketSpinTurnAngle <= Math.PI * 1.48;
+    const isDumpingOpen =
+      bucketActionKind === 'dump' &&
+      bucketActionTimer < 0.62 &&
+      vehicle.bucketAngle <= -0.78;
 
-    // 1. Physically dump sand/toy when spinning upside-down above sand or over either truck
+    // 1. Physically dump sand/toy when bucket opens outward above sand or over either truck
     if (
-      isSpinningInverted &&
-      !bucketSpinDumped &&
-      !bucketSpinStartedEmptyLow &&
+      isDumpingOpen &&
+      !bucketActionDumped &&
       (Boolean(heldItem) || vehicle.sandFill > 0.2)
     ) {
       const nearTruck = Boolean(findNearestParkedTruck(toolPos.x, toolPos.z, 2.95));
-      if (nearTruck || toolPos.y > toolSandY + 0.48) {
+      if (nearTruck || toolPos.y > toolSandY + 0.42) {
         releaseBucketLoad(toolPos);
-        bucketSpinDumped = true;
+        bucketActionDumped = true;
       }
     }
 
     // 2. Physically dig sand & scoop up toys whenever the bucket is lowered into the sand!
-    if (isBucketLowInSand && !(isSpinningInverted && !bucketSpinStartedEmptyLow)) {
-      const digRate = bucketSpinRemaining > 0 ? 0.55 : 0.32;
+    if (isBucketLowInSand && bucketActionKind !== 'dump') {
+      const isScoopStroke = bucketActionKind === 'scoop';
+      const digRate = isScoopStroke ? 0.55 : 0.32;
       world.deformSand(toolPos.x, toolPos.z, 1.15, -digRate * dt);
 
       if (vehicle.sandFill < 1.0 && !heldItem) {
         const prevFill = vehicle.sandFill;
-        vehicle.setSandFill(prevFill + (bucketSpinRemaining > 0 ? 2.2 : 1.45) * dt);
+        vehicle.setSandFill(prevFill + (isScoopStroke ? 2.2 : 1.45) * dt);
         if (prevFill <= 0.2 && vehicle.sandFill > 0.2) {
           vehicle.kickSuspension(-0.16);
           updateActionUI();
         }
         if (!shownScoopFullHint && vehicle.sandFill >= 0.85) {
           shownScoopFullHint = true;
-          showHint('Đã múc đầy cát! Nâng cần lên & đưa qua Xe Ben rồi bấm 🔄 XOAY GÀU nhé! 🚚');
+          showHint('Đã múc đầy cát! Nâng cần lên & đưa qua Xe Chở Cát rồi bấm 🪣 ĐỔ GÀU nhé! 🚚');
         }
       }
 
@@ -1824,7 +1834,7 @@ function animate() {
             it.mesh.rotation.set(0, 0, 0);
             vehicle.kickSuspension(-0.2);
             playPop();
-            showHint('Đã múc được đồ chơi! Đưa qua Xe Ben rồi bấm 🔄 XOAY GÀU nhé! 🚚');
+            showHint('Đã múc được đồ chơi! Đưa qua Xe Đồ Chơi rồi bấm 🪣 ĐỔ GÀU nhé! 🚚');
             updateActionUI();
             break;
           }
