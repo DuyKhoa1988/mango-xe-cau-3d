@@ -467,6 +467,44 @@ export function createRCVehicle(scene, { envMap = null } = {}) {
       return out;
     },
 
+    setCabinView(active) {
+      if (glb && glb.glassMats) {
+        for (const m of glb.glassMats) {
+          m.opacity = active ? 0.12 : 0.5;
+        }
+      }
+      glassMat.opacity = active ? 0.16 : 0.72;
+    },
+
+    getCabinCameraVectors(eyeOut, lookOut, yawOffset = 0, pitchOffset = 0) {
+      const isCrane = this.mode === 'crane';
+      const baseYaw = isCrane ? 0.12 : 0.04;
+      const basePitch = isCrane ? -0.05 : -0.22;
+      const lookYaw = THREE.MathUtils.clamp(baseYaw - yawOffset, -0.85, 0.85);
+      const lookPitch = THREE.MathUtils.clamp(basePitch - pitchOffset * 0.7, -0.72, 0.42);
+      const dist = 5.5;
+      const dx = Math.cos(lookPitch) * Math.cos(lookYaw) * dist;
+      const dy = Math.sin(lookPitch) * dist;
+      const dz = Math.cos(lookPitch) * Math.sin(lookYaw) * dist;
+
+      if (glb && glb.cabinEyeAnchor && glb.turret) {
+        glb.turret.updateWorldMatrix(true, false);
+        glb.cabinEyeAnchor.getWorldPosition(eyeOut);
+        // Aim forward from operator seat in turret local space (scaled by GLB_SCALE)
+        const inv = 1 / GLB_SCALE;
+        lookOut
+          .copy(glb.cabinEyeAnchor.position)
+          .add(tempVecA.set(dx * inv, dy * inv, dz * inv));
+        glb.turret.localToWorld(lookOut);
+      } else {
+        turret.updateWorldMatrix(true, false);
+        eyeOut.set(0.32, 1.05, 0.34);
+        turret.localToWorld(eyeOut);
+        lookOut.set(0.32 + dx, 1.05 + dy, 0.34 + dz);
+        turret.localToWorld(lookOut);
+      }
+    },
+
     kickSuspension(impulse = -0.35) {
       this.suspensionVel += impulse;
     },
@@ -603,6 +641,7 @@ export function createRCVehicle(scene, { envMap = null } = {}) {
 
       const bones = {};
       const trackMapsSet = new Set();
+      const glassMatsSet = new Set();
       gltf.scene.traverse((obj) => {
         if (obj.isMesh) {
           obj.castShadow = true;
@@ -615,6 +654,9 @@ export function createRCVehicle(scene, { envMap = null } = {}) {
             if (envMap && 'envMap' in mat) {
               mat.envMap = envMap;
               mat.envMapIntensity = 0.72;
+            }
+            if (mat.name === 'Excavator_Glass') {
+              glassMatsSet.add(mat);
             }
             if (mat.name === 'Excavator_03') {
               for (const tex of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap, mat.aoMap]) {
@@ -704,6 +746,11 @@ export function createRCVehicle(scene, { envMap = null } = {}) {
       glbBucketTip.position.set(1.55, -0.68, 0.0);
       glbBucketBone.add(glbBucketTip);
 
+      // Operator eye position inside the GLB cab behind the twin joysticks looking out the windshield
+      const glbCabinEyeAnchor = new THREE.Object3D();
+      glbCabinEyeAnchor.position.set(0.24, 1.86, -0.81);
+      glbTurret.add(glbCabinEyeAnchor);
+
       // Migrate any toy held during initial async load
       while (bucketHoldAnchor.children.length > 0) {
         glbBucketHoldAnchor.add(bucketHoldAnchor.children[0]);
@@ -736,7 +783,9 @@ export function createRCVehicle(scene, { envMap = null } = {}) {
         bucketSand: glbBucketSand,
         bucketHoldAnchor: glbBucketHoldAnchor,
         bucketTip: glbBucketTip,
+        cabinEyeAnchor: glbCabinEyeAnchor,
         trackMaps: Array.from(trackMapsSet),
+        glassMats: Array.from(glassMatsSet),
       };
 
       // Hide procedural chassis/cab/excavator arm & align crane boom mount with GLB cab pocket

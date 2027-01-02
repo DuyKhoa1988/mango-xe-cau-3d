@@ -35,6 +35,7 @@ const CHEER_LINES = [
 
 const CAMERA_MODES = [
   { id: 'rc', label: 'RC' },
+  { id: 'cabin', label: 'Trong xe' },
   { id: 'overview', label: 'Toàn cảnh' },
   { id: 'close', label: 'Cận' },
 ];
@@ -87,7 +88,7 @@ const pmremGenerator = new THREE.PMREMGenerator(renderer);
 const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
 pmremGenerator.dispose();
 
-const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.2, 120);
+const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.08, 120);
 camera.position.set(0, 12.5, 16.5);
 
 const world = createSandboxWorld(scene);
@@ -680,9 +681,21 @@ btnCamera.addEventListener('click', () => {
   userYawOffset = 0;
   userPitchOffset = 0;
   userZoomScale = 1.0;
-  cameraLabel.textContent = CAMERA_MODES[cameraModeIdx].label;
+  const activeMode = CAMERA_MODES[cameraModeIdx];
+  cameraLabel.textContent = activeMode.label;
+  const isCabin = activeMode.id === 'cabin';
+  vehicle.setCabinView(isCabin);
+  if (isCabin) {
+    vehicle.getCabinCameraVectors(desiredCamPos, desiredLookAt, 0, 0);
+    camera.position.copy(desiredCamPos);
+    camTarget.copy(desiredLookAt);
+  }
   playPop();
-  showHint(`Góc nhìn: ${CAMERA_MODES[cameraModeIdx].label} 🎥`);
+  showHint(
+    isCabin
+      ? 'Góc nhìn trong cabin lái xe! Kéo màn hình để ngó quanh nhé! 🚜'
+      : `Góc nhìn: ${activeMode.label} 🎥`
+  );
 });
 
 btnSound.addEventListener('click', () => {
@@ -2097,45 +2110,60 @@ function animate() {
   // Smooth Camera Rig
   const isPortrait = window.innerWidth < window.innerHeight;
   const mode = CAMERA_MODES[cameraModeIdx].id;
-  if (mode === 'overview') {
-    const yaw = userYawOffset;
-    const pitch = THREE.MathUtils.clamp(0.72 + userPitchOffset, 0.35, 1.25);
-    const dist = (isPortrait ? 25.5 : 19.5) * userZoomScale;
-    desiredLookAt.set(0.2, 0.1, isPortrait ? 1.8 : 0.2);
-    desiredCamPos.set(
-      desiredLookAt.x + Math.sin(yaw) * Math.cos(pitch) * dist,
-      desiredLookAt.y + Math.sin(pitch) * dist,
-      desiredLookAt.z + Math.cos(yaw) * Math.cos(pitch) * dist
-    );
-  } else if (mode === 'close') {
-    const yaw = -vehicle.heading - Math.PI * 0.35 + userYawOffset;
-    const pitch = THREE.MathUtils.clamp(0.42 + userPitchOffset, 0.2, 0.9);
-    const dist = (isPortrait ? 10.2 : 8.8) * userZoomScale;
-    desiredLookAt.set(
-      vehicle.x + Math.cos(vehicle.heading) * 1.4,
-      groundY + (isPortrait ? 0.5 : 1.1),
-      vehicle.z - Math.sin(vehicle.heading) * 1.4 + (isPortrait ? 0.9 : 0)
-    );
-    desiredCamPos.set(
-      desiredLookAt.x + Math.sin(yaw) * Math.cos(pitch) * dist,
-      desiredLookAt.y + Math.sin(pitch) * dist,
-      desiredLookAt.z + Math.cos(yaw) * Math.cos(pitch) * dist
-    );
-  } else {
-    // 'rc' default — friendly elevated 3D view tracking the RC excavator & keeping pond/truck visible
-    const yaw = 0.28 + userYawOffset;
-    const pitch = THREE.MathUtils.clamp(0.64 + userPitchOffset, 0.34, 1.15);
-    const dist = (isPortrait ? 19.5 : 14.5) * userZoomScale;
-    desiredLookAt.set(vehicle.x * 0.45, groundY + 0.55, vehicle.z * 0.45 + (isPortrait ? 1.4 : -0.1));
-    desiredCamPos.set(
-      desiredLookAt.x + Math.sin(yaw) * Math.cos(pitch) * dist,
-      desiredLookAt.y + Math.sin(pitch) * dist,
-      desiredLookAt.z + Math.cos(yaw) * Math.cos(pitch) * dist
-    );
+  const targetFov = mode === 'cabin' ? (isPortrait ? 72 : 64) : (isPortrait ? 58 : 45);
+  if (Math.abs(camera.fov - targetFov) > 0.05) {
+    camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 8));
+    camera.updateProjectionMatrix();
   }
 
-  camera.position.lerp(desiredCamPos, Math.min(1, dt * 4.5));
-  camTarget.lerp(desiredLookAt, Math.min(1, dt * 5.2));
+  if (mode === 'cabin') {
+    vehicle.setCabinView(true);
+    vehicle.getCabinCameraVectors(desiredCamPos, desiredLookAt, userYawOffset, userPitchOffset);
+    // Tightly lock camera position to cab seat so turning never clips through cab walls
+    camera.position.copy(desiredCamPos);
+    camTarget.lerp(desiredLookAt, Math.min(1, dt * 16));
+  } else {
+    vehicle.setCabinView(false);
+    if (mode === 'overview') {
+      const yaw = userYawOffset;
+      const pitch = THREE.MathUtils.clamp(0.72 + userPitchOffset, 0.35, 1.25);
+      const dist = (isPortrait ? 25.5 : 19.5) * userZoomScale;
+      desiredLookAt.set(0.2, 0.1, isPortrait ? 1.8 : 0.2);
+      desiredCamPos.set(
+        desiredLookAt.x + Math.sin(yaw) * Math.cos(pitch) * dist,
+        desiredLookAt.y + Math.sin(pitch) * dist,
+        desiredLookAt.z + Math.cos(yaw) * Math.cos(pitch) * dist
+      );
+    } else if (mode === 'close') {
+      const yaw = -vehicle.heading - Math.PI * 0.35 + userYawOffset;
+      const pitch = THREE.MathUtils.clamp(0.42 + userPitchOffset, 0.2, 0.9);
+      const dist = (isPortrait ? 10.2 : 8.8) * userZoomScale;
+      desiredLookAt.set(
+        vehicle.x + Math.cos(vehicle.heading) * 1.4,
+        groundY + (isPortrait ? 0.5 : 1.1),
+        vehicle.z - Math.sin(vehicle.heading) * 1.4 + (isPortrait ? 0.9 : 0)
+      );
+      desiredCamPos.set(
+        desiredLookAt.x + Math.sin(yaw) * Math.cos(pitch) * dist,
+        desiredLookAt.y + Math.sin(pitch) * dist,
+        desiredLookAt.z + Math.cos(yaw) * Math.cos(pitch) * dist
+      );
+    } else {
+      // 'rc' default — friendly elevated 3D view tracking the RC excavator & keeping pond/truck visible
+      const yaw = 0.28 + userYawOffset;
+      const pitch = THREE.MathUtils.clamp(0.64 + userPitchOffset, 0.34, 1.15);
+      const dist = (isPortrait ? 19.5 : 14.5) * userZoomScale;
+      desiredLookAt.set(vehicle.x * 0.45, groundY + 0.55, vehicle.z * 0.45 + (isPortrait ? 1.4 : -0.1));
+      desiredCamPos.set(
+        desiredLookAt.x + Math.sin(yaw) * Math.cos(pitch) * dist,
+        desiredLookAt.y + Math.sin(pitch) * dist,
+        desiredLookAt.z + Math.cos(yaw) * Math.cos(pitch) * dist
+      );
+    }
+
+    camera.position.lerp(desiredCamPos, Math.min(1, dt * 4.5));
+    camTarget.lerp(desiredLookAt, Math.min(1, dt * 5.2));
+  }
   camera.lookAt(camTarget);
 
   renderer.render(scene, camera);
