@@ -471,6 +471,18 @@ export function createRCVehicle(scene, { envMap = null } = {}) {
       this.suspensionVel += impulse;
     },
 
+    scrollTracks(delta) {
+      trackTex.offset.y -= delta * 0.35;
+      if (glb && glb.trackMaps) {
+        for (const tex of glb.trackMaps) {
+          tex.offset.y -= delta * 0.68;
+        }
+      }
+      for (const w of trackWheels) {
+        w.rotation.z -= delta * 1.65;
+      }
+    },
+
     setSandFill(amount) {
       this.sandFill = Math.max(0, Math.min(1, amount));
       const targets = glb ? [bucketSand, glb.bucketSand] : [bucketSand];
@@ -590,6 +602,7 @@ export function createRCVehicle(scene, { envMap = null } = {}) {
       root.add(glbRoot);
 
       const bones = {};
+      const trackMapsSet = new Set();
       gltf.scene.traverse((obj) => {
         if (obj.isMesh) {
           obj.castShadow = true;
@@ -602,6 +615,15 @@ export function createRCVehicle(scene, { envMap = null } = {}) {
             if (envMap && 'envMap' in mat) {
               mat.envMap = envMap;
               mat.envMapIntensity = 0.72;
+            }
+            if (mat.name === 'Excavator_03') {
+              for (const tex of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap, mat.aoMap]) {
+                if (tex) {
+                  tex.wrapS = THREE.RepeatWrapping;
+                  tex.wrapT = THREE.RepeatWrapping;
+                  trackMapsSet.add(tex);
+                }
+              }
             }
             mat.needsUpdate = true;
           }
@@ -714,6 +736,7 @@ export function createRCVehicle(scene, { envMap = null } = {}) {
         bucketSand: glbBucketSand,
         bucketHoldAnchor: glbBucketHoldAnchor,
         bucketTip: glbBucketTip,
+        trackMaps: Array.from(trackMapsSet),
       };
 
       // Hide procedural chassis/cab/excavator arm & align crane boom mount with GLB cab pocket

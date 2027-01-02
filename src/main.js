@@ -1590,10 +1590,7 @@ function animate() {
   const actualSpeed = Math.abs(vehicle.velForward) + Math.abs(vehicle.velTurn) * 0.7;
   if (actualSpeed > 0.12) {
     const wheelDelta = (vehicle.velForward * 1.25 + Math.abs(vehicle.velTurn) * 0.7) * dt;
-    vehicle.trackTex.offset.y -= wheelDelta * 0.35;
-    vehicle.trackWheels.forEach((w) => {
-      w.rotation.z -= wheelDelta * 1.3;
-    });
+    vehicle.scrollTracks(wheelDelta);
 
     if (elapsed - lastTrackImprintTime > 0.12 && !vehicleInWater && Math.abs(vehicle.velForward) > 0.35) {
       lastTrackImprintTime = elapsed;
