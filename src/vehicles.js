@@ -1,7 +1,10 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createHazardStripeTexture, createTrackTexture } from './textures.js';
 
-export function createRCVehicle(scene) {
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+
+export function createRCVehicle(scene, { envMap = null } = {}) {
   const root = new THREE.Group();
 
   const yellowMat = new THREE.MeshStandardMaterial({
@@ -45,12 +48,16 @@ export function createRCVehicle(scene) {
     metalness: 0.05,
   });
 
+  // Procedural fallback chassis (hidden once excavator_3d_model.glb finishes loading)
+  const proceduralChassis = new THREE.Group();
+  root.add(proceduralChassis);
+
   // Undercarriage & Rubber Tracks
   const chassisBase = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.34, 1.38), darkMetalMat);
   chassisBase.position.set(0, 0.38, 0);
   chassisBase.castShadow = true;
   chassisBase.receiveShadow = true;
-  root.add(chassisBase);
+  proceduralChassis.add(chassisBase);
 
   const trackWheels = [];
   [-0.78, 0.78].forEach((tz) => {
@@ -81,65 +88,68 @@ export function createRCVehicle(scene) {
       trackWheels.push(wheel);
     });
 
-    root.add(trackGroup);
+    proceduralChassis.add(trackGroup);
   });
 
   // Slew ring turntable
   const slewRing = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.74, 0.18, 20), darkMetalMat);
   slewRing.position.set(0, 0.62, 0);
-  root.add(slewRing);
+  proceduralChassis.add(slewRing);
 
   // Rotating Upper Turret / Cab
   const turret = new THREE.Group();
   turret.position.set(0, 0.72, 0);
   root.add(turret);
 
+  const proceduralCab = new THREE.Group();
+  turret.add(proceduralCab);
+
   // Main engine deck
   const deck = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.48, 1.56), yellowMat);
   deck.position.set(-0.22, 0.26, 0);
   deck.castShadow = true;
   deck.receiveShadow = true;
-  turret.add(deck);
+  proceduralCab.add(deck);
 
   // Rounded counterweight with hazard stripes
   const counterweight = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.62, 1.58), hazardMat);
   counterweight.position.set(-1.18, 0.34, 0);
   counterweight.castShadow = true;
-  turret.add(counterweight);
+  proceduralCab.add(counterweight);
 
   // Engine hood hump + exhaust pipe
   const hood = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.36, 1.02), amberDarkMat);
   hood.position.set(-0.56, 0.64, -0.18);
   hood.castShadow = true;
-  turret.add(hood);
+  proceduralCab.add(hood);
 
   const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.46, 10), darkMetalMat);
   exhaust.position.set(-0.82, 0.96, -0.45);
-  turret.add(exhaust);
+  proceduralCab.add(exhaust);
 
   // Cute operator cab on left side (+Z)
   const cabFloor = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.96, 0.76), yellowMat);
   cabFloor.position.set(0.24, 0.88, 0.34);
   cabFloor.castShadow = true;
-  turret.add(cabFloor);
+  proceduralCab.add(cabFloor);
 
   const cabWindowFront = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.64, 0.62), glassMat);
   cabWindowFront.position.set(0.79, 0.94, 0.34);
-  turret.add(cabWindowFront);
+  proceduralCab.add(cabWindowFront);
 
   const cabWindowSide = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.56, 0.8), glassMat);
   cabWindowSide.position.set(0.26, 0.96, 0.34);
-  turret.add(cabWindowSide);
+  proceduralCab.add(cabWindowSide);
 
   const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.12, 0.88), amberDarkMat);
   cabRoof.position.set(0.24, 1.4, 0.34);
   cabRoof.castShadow = true;
-  turret.add(cabRoof);
+  proceduralCab.add(cabRoof);
 
   // Cute orange beacon light on top of cab
   const beaconBase = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.08, 12), darkMetalMat);
   beaconBase.position.set(0.2, 1.49, 0.34);
-  turret.add(beaconBase);
+  proceduralCab.add(beaconBase);
 
   const beaconMat = new THREE.MeshStandardMaterial({
     color: 0xf97316,
@@ -149,7 +159,7 @@ export function createRCVehicle(scene) {
   });
   const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), beaconMat);
   beacon.position.set(0.2, 1.58, 0.34);
-  turret.add(beacon);
+  proceduralCab.add(beacon);
 
   // Working front LED headlights
   const hlMat = new THREE.MeshStandardMaterial({
@@ -160,7 +170,7 @@ export function createRCVehicle(scene) {
   [-0.45, 0.45].forEach((hz) => {
     const hl = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.18), hlMat);
     hl.position.set(0.85, 0.34, hz);
-    turret.add(hl);
+    proceduralCab.add(hl);
   });
 
   // ------------------------------------------------------------------
@@ -369,9 +379,21 @@ export function createRCVehicle(scene) {
 
   const tempWorld = new THREE.Vector3();
   const tempPulley = new THREE.Vector3();
+  const tempVecA = new THREE.Vector3();
+  const tempQuat = new THREE.Quaternion();
   root.rotation.order = 'YXZ';
 
-  return {
+  // ------------------------------------------------------------------
+  // 3) REALISTIC 3D EXCAVATOR GLB (excavator_3d_model.glb)
+  //    Replaces procedural chassis/cab/excavator arm once loaded, while
+  //    reusing the detailed GLB undercarriage+cab in Crane mode too!
+  // ------------------------------------------------------------------
+  const GLB_SCALE = 0.54;
+  let glb = null;
+
+  const wrapDeltaAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+  const vehicleObj = {
     root,
     turret,
     trackTex,
@@ -407,20 +429,33 @@ export function createRCVehicle(scene) {
     swayVelZ: 0,
     swayVelX: 0,
     sandFill: 0,
+    glbLoaded: false,
 
     setMode(nextMode) {
       this.mode = nextMode;
-      excavatorRig.visible = nextMode === 'excavator';
-      craneRig.visible = nextMode === 'crane';
+      if (glb) {
+        excavatorRig.visible = false;
+        craneRig.visible = nextMode === 'crane';
+        const armScale = nextMode === 'excavator' ? 1 : 0.0001;
+        if (glb.boom) glb.boom.scale.setScalar(armScale);
+        if (glb.boomCylBase) glb.boomCylBase.scale.setScalar(armScale);
+      } else {
+        excavatorRig.visible = nextMode === 'excavator';
+        craneRig.visible = nextMode === 'crane';
+      }
     },
 
     getHoldAnchor() {
-      return this.mode === 'excavator' ? bucketHoldAnchor : clawHoldAnchor;
+      if (this.mode === 'excavator') {
+        return glb ? glb.bucketHoldAnchor : bucketHoldAnchor;
+      }
+      return clawHoldAnchor;
     },
 
     getToolWorldPos(out = tempWorld) {
       if (this.mode === 'excavator') {
-        bucketTip.getWorldPosition(out);
+        const tip = glb ? glb.bucketTip : bucketTip;
+        tip.getWorldPosition(out);
       } else {
         clawHoldAnchor.getWorldPosition(out);
       }
@@ -438,15 +473,18 @@ export function createRCVehicle(scene) {
 
     setSandFill(amount) {
       this.sandFill = Math.max(0, Math.min(1, amount));
-      if (this.sandFill <= 0.04) {
-        bucketSand.visible = false;
-      } else {
-        bucketSand.visible = true;
-        bucketSand.scale.set(
-          0.7 + this.sandFill * 0.45,
-          0.35 + this.sandFill * 0.55,
-          0.72 + this.sandFill * 0.28
-        );
+      const targets = glb ? [bucketSand, glb.bucketSand] : [bucketSand];
+      for (const sandMesh of targets) {
+        if (this.sandFill <= 0.04) {
+          sandMesh.visible = false;
+        } else {
+          sandMesh.visible = true;
+          sandMesh.scale.set(
+            0.7 + this.sandFill * 0.45,
+            0.35 + this.sandFill * 0.55,
+            0.72 + this.sandFill * 0.28
+          );
+        }
       }
     },
 
@@ -459,10 +497,70 @@ export function createRCVehicle(scene) {
       const flash = 0.45 + 0.55 * Math.pow(Math.sin(elapsed * 6.5) * 0.5 + 0.5, 2);
       beaconMat.emissiveIntensity = flash * 1.35;
 
-      // Excavator joint rotations
+      // Procedural Excavator joint rotations (fallback while GLB loads)
       boomPivot.rotation.z = this.boomAngle;
       stickPivot.rotation.z = this.stickAngle;
       bucketPivot.rotation.z = this.bucketAngle;
+
+      // Rigged 3D GLB Excavator bone articulation
+      if (glb) {
+        if (glb.turret) {
+          glb.turret.rotation.y = this.turretAngle;
+        }
+        if (this.mode === 'excavator' && glb.boom && glb.stick && glb.bucketPivot) {
+          const dBoom = (this.boomAngle - 0.72) + 0.02;
+          const dStick = (this.stickAngle - (-1.08)) + 0.62;
+          // GLB bucket teeth curl inward toward cab, so negate bucketAngle delta
+          const dBucket = -(this.bucketAngle - 0.25) + 0.35;
+
+          glb.boom.quaternion
+            .copy(glb.boomRestQ)
+            .multiply(tempQuat.setFromAxisAngle(Z_AXIS, dBoom));
+          glb.stick.quaternion
+            .copy(glb.stickRestQ)
+            .multiply(tempQuat.setFromAxisAngle(Z_AXIS, dStick));
+          glb.bucketPivot.quaternion
+            .copy(glb.bucketPivotRestQ)
+            .multiply(tempQuat.setFromAxisAngle(Z_AXIS, dBucket));
+
+          // Keep hydraulic cylinders telescopically aimed using fast 2D trig (no matrix traversal)
+          if (glb.boomCylBase && glb.boomCylRod) {
+            const cb = Math.cos(dBoom);
+            const sb = Math.sin(dBoom);
+            const rodX = glb.boom.position.x + glb.boomRodRelX * cb - glb.boomRodRelY * sb;
+            const rodY = glb.boom.position.y + glb.boomRodRelX * sb + glb.boomRodRelY * cb;
+            const boomCylNow = Math.atan2(
+              rodY - glb.boomCylBase.position.y,
+              rodX - glb.boomCylBase.position.x
+            );
+            const boomCylDelta = wrapDeltaAngle(boomCylNow - glb.boomCylRestAngle);
+            glb.boomCylBase.quaternion
+              .copy(glb.boomCylBaseRestQ)
+              .multiply(tempQuat.setFromAxisAngle(Z_AXIS, boomCylDelta));
+            glb.boomCylRod.quaternion
+              .copy(glb.boomCylRodRestQ)
+              .multiply(tempQuat.setFromAxisAngle(Z_AXIS, boomCylDelta - dBoom));
+          }
+
+          if (glb.stickCylBase && glb.stickCylRod) {
+            const cs = Math.cos(dStick);
+            const ss = Math.sin(dStick);
+            const rodX = glb.stick.position.x + glb.stickRodRelX * cs - glb.stickRodRelY * ss;
+            const rodY = glb.stick.position.y + glb.stickRodRelX * ss + glb.stickRodRelY * cs;
+            const stickCylNow = Math.atan2(
+              rodY - glb.stickCylBase.position.y,
+              rodX - glb.stickCylBase.position.x
+            );
+            const stickCylDelta = wrapDeltaAngle(stickCylNow - glb.stickCylRestAngle);
+            glb.stickCylBase.quaternion
+              .copy(glb.stickCylBaseRestQ)
+              .multiply(tempQuat.setFromAxisAngle(Z_AXIS, stickCylDelta));
+            glb.stickCylRod.quaternion
+              .copy(glb.stickCylRodRestQ)
+              .multiply(tempQuat.setFromAxisAngle(Z_AXIS, stickCylDelta - dStick));
+          }
+        }
+      }
 
       // Crane joint rotations & counter-leveled swaying cable
       craneBoomPivot.rotation.z = this.craneBoomAngle;
@@ -478,4 +576,161 @@ export function createRCVehicle(scene) {
       clawRightPivot.rotation.z = jaw;
     },
   };
+
+  // Load the rigged 3D GLB excavator model asynchronously
+  const gltfLoader = new GLTFLoader();
+  gltfLoader.load(
+    './excavator_3d_model.glb',
+    (gltf) => {
+      const glbRoot = new THREE.Group();
+      glbRoot.scale.setScalar(GLB_SCALE);
+      // Center up_body_03 turret pivot (-0.917, 0, 0) right over vehicle root (0, 0, 0)
+      glbRoot.position.set(0.917 * GLB_SCALE, 0, 0);
+      glbRoot.add(gltf.scene);
+      root.add(glbRoot);
+
+      const bones = {};
+      gltf.scene.traverse((obj) => {
+        if (obj.isMesh) {
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+          // Prevent SkinnedMesh frustum culling when turret/arm swings outside bind-pose sphere
+          obj.frustumCulled = false;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const mat of mats) {
+            if (!mat) continue;
+            if (envMap && 'envMap' in mat) {
+              mat.envMap = envMap;
+              mat.envMapIntensity = 0.72;
+            }
+            mat.needsUpdate = true;
+          }
+        }
+        if (obj.name) {
+          bones[obj.name] = obj;
+          // Register GLB drive sprockets & track rollers so they spin while driving
+          if (
+            (obj.name.startsWith('chilun_') || obj.name.startsWith('tyre_')) &&
+            !obj.name.includes('_end_')
+          ) {
+            trackWheels.push(obj);
+          }
+        }
+      });
+
+      const glbTurret = bones['up_body_03'] || null;
+      const glbBoom = bones['digger_01_015'] || null;
+      const glbStick = bones['digger_02_018'] || null;
+      const glbBucketPivot = bones['digger_09_023'] || null;
+      const glbBucketBone = bones['digger_012_024'] || glbBucketPivot;
+      const glbBoomCylBase = bones['digger_00_04'] || null;
+      const glbBoomCylRod = bones['digger_011_017'] || null;
+      const glbStickCylBase = bones['digger_010_016'] || null;
+      const glbStickCylRod = bones['digger_03_026'] || null;
+
+      if (!glbTurret || !glbBoom || !glbStick || !glbBucketPivot || !glbBucketBone) {
+        console.warn('GLB excavator missing expected rig bones; keeping procedural fallback.');
+        root.remove(glbRoot);
+        return;
+      }
+
+      // Compute exact rest hydraulic aim angles & 2D rod offsets in bind pose once
+      glbRoot.updateMatrixWorld(true);
+      let boomCylRestAngle = 0;
+      let boomRodRelX = 0;
+      let boomRodRelY = 0;
+      if (glbBoomCylBase && glbBoomCylRod) {
+        glbBoomCylRod.getWorldPosition(tempVecA);
+        glbTurret.worldToLocal(tempVecA);
+        boomRodRelX = tempVecA.x - glbBoom.position.x;
+        boomRodRelY = tempVecA.y - glbBoom.position.y;
+        boomCylRestAngle = Math.atan2(
+          tempVecA.y - glbBoomCylBase.position.y,
+          tempVecA.x - glbBoomCylBase.position.x
+        );
+      }
+
+      let stickCylRestAngle = 0;
+      let stickRodRelX = 0;
+      let stickRodRelY = 0;
+      if (glbStickCylBase && glbStickCylRod) {
+        glbStickCylRod.getWorldPosition(tempVecA);
+        glbBoom.worldToLocal(tempVecA);
+        stickRodRelX = tempVecA.x - glbStick.position.x;
+        stickRodRelY = tempVecA.y - glbStick.position.y;
+        stickCylRestAngle = Math.atan2(
+          tempVecA.y - glbStickCylBase.position.y,
+          tempVecA.x - glbStickCylBase.position.x
+        );
+      }
+
+      // Attach sand mound, toy hold anchor (at 1:1 world scale!), and tip probe to GLB bucket
+      const glbBucketSand = new THREE.Mesh(
+        new THREE.SphereGeometry(0.58, 12, 10),
+        new THREE.MeshStandardMaterial({ color: 0xf6cf7c, roughness: 0.94 })
+      );
+      glbBucketSand.position.set(0.92, -0.32, 0.0);
+      glbBucketSand.visible = false;
+      glbBucketBone.add(glbBucketSand);
+
+      const glbBucketHoldAnchor = new THREE.Object3D();
+      glbBucketHoldAnchor.position.set(0.95, -0.35, 0.0);
+      glbBucketHoldAnchor.scale.setScalar(1 / GLB_SCALE);
+      glbBucketBone.add(glbBucketHoldAnchor);
+
+      const glbBucketTip = new THREE.Object3D();
+      glbBucketTip.position.set(1.55, -0.68, 0.0);
+      glbBucketBone.add(glbBucketTip);
+
+      // Migrate any toy held during initial async load
+      while (bucketHoldAnchor.children.length > 0) {
+        glbBucketHoldAnchor.add(bucketHoldAnchor.children[0]);
+      }
+
+      glb = {
+        root: glbRoot,
+        turret: glbTurret,
+        boom: glbBoom,
+        stick: glbStick,
+        bucketPivot: glbBucketPivot,
+        bucketBone: glbBucketBone,
+        boomRestQ: glbBoom.quaternion.clone(),
+        stickRestQ: glbStick.quaternion.clone(),
+        bucketPivotRestQ: glbBucketPivot.quaternion.clone(),
+        boomCylBase: glbBoomCylBase,
+        boomCylRod: glbBoomCylRod,
+        boomCylBaseRestQ: glbBoomCylBase ? glbBoomCylBase.quaternion.clone() : null,
+        boomCylRodRestQ: glbBoomCylRod ? glbBoomCylRod.quaternion.clone() : null,
+        boomCylRestAngle,
+        boomRodRelX,
+        boomRodRelY,
+        stickCylBase: glbStickCylBase,
+        stickCylRod: glbStickCylRod,
+        stickCylBaseRestQ: glbStickCylBase ? glbStickCylBase.quaternion.clone() : null,
+        stickCylRodRestQ: glbStickCylRod ? glbStickCylRod.quaternion.clone() : null,
+        stickCylRestAngle,
+        stickRodRelX,
+        stickRodRelY,
+        bucketSand: glbBucketSand,
+        bucketHoldAnchor: glbBucketHoldAnchor,
+        bucketTip: glbBucketTip,
+      };
+
+      // Hide procedural chassis/cab/excavator arm & align crane boom mount with GLB cab pocket
+      proceduralChassis.visible = false;
+      proceduralCab.visible = false;
+      excavatorRig.visible = false;
+      craneBoomPivot.position.set(0.30, 0.84, 0.14);
+
+      vehicleObj.glbLoaded = true;
+      vehicleObj.setSandFill(vehicleObj.sandFill);
+      vehicleObj.setMode(vehicleObj.mode);
+    },
+    undefined,
+    (err) => {
+      console.warn('Could not load excavator_3d_model.glb, using procedural excavator:', err);
+    }
+  );
+
+  return vehicleObj;
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   unlockAudio,
   toggleSound,
@@ -82,12 +83,15 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.06;
 
 const scene = new THREE.Scene();
+const pmremGenerator = new THREE.PMREMGenerator(renderer);
+const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+pmremGenerator.dispose();
 
 const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.2, 120);
 camera.position.set(0, 12.5, 16.5);
 
 const world = createSandboxWorld(scene);
-const vehicle = createRCVehicle(scene);
+const vehicle = createRCVehicle(scene, { envMap: envTex });
 
 // Camera orbit & zoom state
 let cameraModeIdx = 0;
