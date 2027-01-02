@@ -492,6 +492,12 @@ export function createSandboxWorld(scene) {
   // Two dedicated Dump Trucks: one for Toys (left-back) and one for Sand (back-right)
   const toyTruck = buildDumpTruck(scene, {
     cargoType: 'toy',
+    modelUrl: './dump_truck.glb',
+    glbColors: {
+      bed: 0x2563eb, // bright royal blue bed matching 🧸 badge
+      cab: 0xef4444, // cheerful red outer cab shell
+      interior: 0x334155,
+    },
     label: '🧸 ĐỒ CHƠI',
     badgeBg: '#e0f2fe',
     badgeBorder: '#0284c7',
@@ -500,7 +506,7 @@ export function createSandboxWorld(scene) {
     homeZ: -3.65,
     homeRot: -Math.PI * 0.14,
     leaveDir: -1,
-    colors: [0xef4444, 0x3b82f6, 0xec4899, 0x8b5cf6, 0x10b981],
+    colors: [0x2563eb, 0xef4444, 0xec4899, 0x8b5cf6, 0x10b981],
     cabColor: 0xfef08a,
     haloColor: 0x38bdf8,
   });
@@ -978,7 +984,8 @@ function buildDumpTruck(scene, cfg = {}) {
   cargoGroup.position.set(1.0, 0.34, 0);
   bedPivot.add(cargoGroup);
 
-  // Optional realistic GLB Dump Truck model (used for Sand Truck!)
+  // Optional realistic GLB Dump Truck model (recolored via cfg.glbColors for Toy Truck!)
+  let glbBedMat = null;
   if (cfg.modelUrl) {
     const gltfLoader = new GLTFLoader();
     gltfLoader.load(
@@ -987,6 +994,8 @@ function buildDumpTruck(scene, cfg = {}) {
         const glbRoot = new THREE.Group();
         const GLB_SCALE = 0.78;
         glbRoot.scale.setScalar(GLB_SCALE);
+        // Lift slightly so all 3 axles rest cleanly on top of the sand heightfield
+        glbRoot.position.y = 0.08;
         // Model cab faces +Z and bed faces -Z; rotate +90° Y so cab faces +X and bed faces -X
         glbRoot.rotation.y = Math.PI / 2;
         glbRoot.add(gltf.scene);
@@ -997,27 +1006,54 @@ function buildDumpTruck(scene, cfg = {}) {
           if (obj.isMesh) {
             obj.castShadow = true;
             obj.receiveShadow = true;
-            if (obj.name && obj.name.includes('M_dump_truck_A_01')) {
+            const n = obj.name || '';
+            if (n.includes('M_dump_truck_A_01')) {
               bedMesh = obj;
+              if (cfg.glbColors?.bed != null) {
+                glbBedMat = new THREE.MeshStandardMaterial({
+                  color: cfg.glbColors.bed,
+                  roughness: 0.42,
+                  metalness: 0.14,
+                  side: THREE.DoubleSide,
+                });
+                obj.material = glbBedMat;
+              }
+            } else if (
+              cfg.glbColors?.cab != null &&
+              (n.includes('M_dumb_truck_B_011') || n.includes('M_dumb_truck_B_01.1'))
+            ) {
+              obj.material = new THREE.MeshStandardMaterial({
+                color: cfg.glbColors.cab,
+                roughness: 0.36,
+                metalness: 0.14,
+                side: THREE.DoubleSide,
+              });
+            } else if (cfg.glbColors?.interior != null && n.includes('M_dump_truck_D_01')) {
+              obj.material = new THREE.MeshStandardMaterial({
+                color: cfg.glbColors.interior,
+                roughness: 0.65,
+                metalness: 0.08,
+                side: THREE.DoubleSide,
+              });
             }
           }
         });
 
         // Move rear tipping hinge to match GLB dump bed rear edge
         root.updateMatrixWorld(true);
-        bedPivot.position.set(-1.95, 0.76, 0);
+        bedPivot.position.set(-1.95, 0.84, 0);
         if (bedMesh) {
           root.updateMatrixWorld(true);
           bedPivot.attach(bedMesh);
         }
 
-        // Fit sand pile & drop target halo cleanly inside the real 3D dump bed
+        // Fit sand pile, toy cargo & drop target halo cleanly inside the real 3D dump bed
         bedSand.position.set(1.18, 0.32, 0);
         cargoGroup.position.set(1.18, 0.42, 0);
         dropZoneRing.position.set(-0.72, -0.02, 0);
         dropZoneRing.scale.set(1.05, 1.05, 1);
         if (badgeSprite) {
-          badgeSprite.position.set(0.2, 2.55, 0);
+          badgeSprite.position.set(0.2, 2.75, 0);
         }
 
         proceduralBody.visible = false;
@@ -1075,6 +1111,9 @@ function buildDumpTruck(scene, cfg = {}) {
     cycleColor() {
       colorIdx = (colorIdx + 1) % palette.length;
       bodyMat.color.setHex(palette[colorIdx]);
+      if (glbBedMat) {
+        glbBedMat.color.setHex(palette[colorIdx]);
+      }
     },
     getBedWorldPos() {
       bedPivot.localToWorld(worldBedPos.set(1.0, 0.55, 0));
